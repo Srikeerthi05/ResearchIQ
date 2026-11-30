@@ -1,542 +1,197 @@
 # ResearchIQ
-### AI-Powered Research Paper Assistant Using Retrieval-Augmented Generation (RAG)
 
-ResearchIQ is an AI-powered research paper assistant that enables users to ask natural-language questions about research documents and receive context-aware answers grounded in the content of the paper.
+A local, research-paper question-answering assistant. Ask a question about a PDF and get a short answer with page citations, generated entirely on your own machine by a small open model (Qwen 2.5 1.5B via Ollama) running on CPU.
 
-The application combines semantic search, vector similarity retrieval, and Large Language Model (LLM) generation to make academic research easier to explore and understand.
+ResearchIQ is built around one idea: **a small model is only trustworthy if the pipeline around it does the hard parts.** Retrieval is hybrid, numbers are extracted and validated by deterministic code, and the system declines questions the paper cannot answer instead of guessing.
 
-Instead of relying entirely on an LLM's pre-trained knowledge, ResearchIQ retrieves relevant passages from a research paper and supplies them as context to the language model before generating a response. This approach helps produce more relevant, document-grounded answers and provides references to the retrieved source pages.
-
----
-
-## 1. Project Overview
-
-Research papers often contain complex terminology, lengthy explanations, mathematical concepts, and extensive technical discussions. Finding specific information manually can be time-consuming.
-
-ResearchIQ addresses this problem through a Retrieval-Augmented Generation pipeline.
-
-Users can ask questions such as:
-
-- What is the role of self-attention in the Transformer architecture?
-- How does multi-head attention work?
-- What problem does the Transformer architecture address?
-- What are the key contributions of the paper?
-
-The system retrieves relevant text segments from the research paper, evaluates their semantic similarity to the query, and uses the retrieved information to generate an answer.
-
-### Key Features
-
-- **PDF Text Extraction:** Extracts textual content and page information from research papers using PyMuPDF.
-- **Intelligent Text Chunking:** Divides extracted content into smaller, overlapping text segments to improve retrieval.
-- **Semantic Embeddings:** Converts text segments and user queries into numerical vector representations using Sentence Transformers.
-- **Vector Similarity Search:** Uses FAISS to identify relevant passages based on semantic similarity.
-- **Retrieval-Augmented Generation:** Combines retrieved document context with an LLM to generate answers.
-- **Local LLM Integration:** Uses Ollama to run the Qwen 2.5 1.5B language model locally.
-- **Source Retrieval:** Maintains page-level metadata and returns retrieved source pages with similarity scores.
-- **Similarity Thresholding:** Filters low-relevance retrieval results to help handle unrelated questions.
-- **Persistent Vector Storage:** Saves the generated FAISS index and associated chunk metadata to avoid rebuilding the index unnecessarily.
-- **REST API:** Exposes the question-answering pipeline through FastAPI.
-- **API Documentation:** Provides interactive API testing through automatically generated Swagger UI documentation.
+> Evaluated on *Attention Is All You Need* (15 questions, manually reviewed): **13/15 correct**. The two failures are documented in [Known limitations](#known-limitations).
 
 ---
 
-## 2. Technology Stack
+## Features
 
-| Component | Technology | Purpose |
-|---|---|---|
-| Programming Language | Python | Core application development |
-| PDF Processing | PyMuPDF | Extracting text from PDF documents |
-| Text Processing | Python | Chunking and preprocessing |
-| Embedding Model | Sentence Transformers | Generating semantic vector embeddings |
-| Embedding Model Name | all-MiniLM-L6-v2 | Converting text into 384-dimensional embeddings |
-| Vector Database / Search | FAISS | Efficient similarity-based vector retrieval |
-| Numerical Processing | NumPy | Managing embedding arrays |
-| Large Language Model | Qwen 2.5 1.5B | Generating natural-language answers |
-| LLM Runtime | Ollama | Running the language model locally |
-| HTTP Client | HTTPX | Communicating with the Ollama API |
-| Backend Framework | FastAPI | Building REST API endpoints |
-| API Server | Uvicorn | Running the FastAPI application |
-| Data Validation | Pydantic | Validating incoming API requests |
-| Development Environment | VS Code | Application development and debugging |
-| Version Control | Git and GitHub | Source code management |
+- **Hybrid retrieval**: dense search (FAISS) combined with keyword search (BM25) using reciprocal rank fusion, top 5 chunks per question.
+- **Page-cited answers**: responses cite `[Page N]` so every claim can be checked against the paper.
+- **Numeric grounding**: for metric questions ("What BLEU score did the Transformer (big) achieve on EN-DE?"), the system extracts candidate values from the text, resolves them deterministically, and validates the model's answer against the evidence.
+- **Safe failure modes**:
+  - declines when nothing in the paper is relevant to the question
+  - declines when the question names something the paper never mentions (for example "BERT")
+  - reports conflicting values instead of silently picking one
+  - replaces an answer containing numbers that appear nowhere in the retrieved text
+- **Fully local**: no API keys, no data leaves your machine.
+- **Measured, not guessed**: an evaluation harness records answers, retrieved chunks and context per question, so failures can be classified offline.
 
 ---
 
-## 3. System Architecture
+## How it works
 
-ResearchIQ follows a Retrieval-Augmented Generation architecture consisting of two primary stages: document ingestion and question answering.
-
-### A. Document Ingestion Pipeline
-
-The ingestion pipeline transforms a research paper into searchable vector representations.
-
-1. **PDF Loading:** The application loads the research paper from the configured document location.
-
-2. **Text Extraction:** PyMuPDF extracts text from the PDF while preserving page-level information.
-
-3. **Text Chunking:** Extracted content is divided into smaller text segments. Overlapping sections help preserve contextual continuity between chunks.
-
-4. **Embedding Generation:** Sentence Transformers converts each chunk into a 384-dimensional vector representation using the `all-MiniLM-L6-v2` model.
-
-5. **Vector Index Creation:** FAISS stores the generated embeddings in an `IndexFlatIP` index.
-
-6. **Normalization and Similarity:** Embeddings are normalized before indexing. Inner product similarity between normalized vectors is used as cosine similarity.
-
-7. **Persistent Storage:** The FAISS index and associated chunk metadata are stored locally for reuse.
-
-### B. Question-Answering Pipeline
-
-When a user submits a question, the following process takes place:
-
-1. **Query Input:** The user submits a natural-language question through the API or terminal interface.
-
-2. **Query Embedding:** The question is converted into a vector using the same embedding model used for document chunks.
-
-3. **Semantic Retrieval:** FAISS searches the vector index and retrieves the most relevant text segments.
-
-4. **Relevance Filtering:** Retrieved results are evaluated using similarity scores and a configured relevance threshold.
-
-5. **Context Construction:** Relevant passages are combined with their corresponding page references.
-
-6. **Prompt Engineering:** The retrieved passages and user question are included in a structured prompt that instructs the language model to answer using the provided research paper context.
-
-7. **LLM Generation:** Qwen 2.5 1.5B generates the response through the local Ollama runtime.
-
-8. **Response Delivery:** The application returns the generated answer and retrieved source information.
-
----
-
-## 4. Architecture Diagram
-
-```text
-                  RESEARCHIQ
-                       |
-             Research Paper PDF
-                       |
-                       v
-                PDF Extraction
-                   PyMuPDF
-                       |
-                       v
-                 Text Chunking
-                       |
-                       v
-              Sentence Transformers
-                 Embeddings
-                       |
-                       v
-                  FAISS Index
-                       |
-                Persistent Storage
-                       |
-                       |
-              User Submits Question
-                       |
-                       v
-                Query Embedding
-                       |
-                       v
-               Semantic Retrieval
-                       |
-                       v
-                Relevance Filtering
-                       |
-                       v
-                Context Construction
-                       |
-                       v
-                 Prompt Creation
-                       |
-                       v
-                  Ollama Runtime
-                       |
-                       v
-                Qwen 2.5 1.5B
-                       |
-                       v
-             Generated Answer + Sources
+```mermaid
+flowchart LR
+    A["Question"] --> B["Hybrid retrieval<br/>FAISS dense + BM25<br/>RRF fusion, top 5"]
+    B --> C{"Relevance gate<br/>dense top-1 similarity >= 0.25"}
+    C -- no --> X["Decline: nothing relevant<br/>in the document"]
+    C -- yes --> D["Context assembly<br/>no neighbor expansion;<br/>forward chunk for split tables"]
+    D --> M{"Question names a term<br/>absent from the paper?"}
+    M -- yes --> X2["Decline: paper never<br/>mentions this"]
+    M -- no --> E{"Direct numeric<br/>evidence found?"}
+    E -- yes --> F["Constrained prompt<br/>+ number validation"]
+    E -- no --> G["Compact prompt<br/>over retrieved chunks"]
+    F --> H["Answer with page citations"]
+    G --> H
 ```
 
+### 1. Retrieval
+
+Each paper is split into chunks and indexed once (FAISS for dense vectors, BM25 for keywords). A question runs through both retrievers and the results are fused with reciprocal rank fusion (RRF). Hybrid mode has no similarity score of its own, so it is gated by the **dense top-1 similarity**: below 0.25, the question is treated as unrelated to the paper. This threshold is provisional and was tuned on the evaluation set.
+
+### 2. Context assembly
+
+Only the retrieved chunks are sent to the model (neighbor expansion `window=0`). One targeted exception: when a retrieved chunk is number-heavy and ends without sentence punctuation (typically a table split across a chunk boundary), the following chunk is added so a label and its value are not separated. Overlap between adjacent chunks is removed from the prompt text; the deterministic checks always see the full context.
+
+### 3. Numeric grounding
+
+For questions that name a metric (BLEU, F1, accuracy, ...) or ask for a quantity ("how many", "how long", ...):
+
+| Situation | Behavior |
+|---|---|
+| One distinct value in the strongest evidence tier | A short, constrained prompt is used; the answer is validated and retried once; a templated answer built from the evidence is the fallback |
+| Several distinct values | The conflicting values are reported with page numbers instead of letting the model choose |
+| No direct evidence | The normal prompt is used, then every number in the answer must appear in the retrieved context. "How long" answers must also include a number with a unit of time that appears in the text |
+
+The routing regex that decides whether a question is "numeric" is deliberately narrow. An earlier version treated the words "layers" and "heads" as quantity requests, which sent a conceptual question through the number guard and replaced a good answer with a fallback.
+
+### 4. Generation
+
+The prompt is a short instruction block (answer only from the context, cite pages, be concise, say so if the answer is missing) followed by the context and the question. Generation is capped at `NUM_PREDICT = 150` tokens.
+
 ---
 
-## 5. Project Structure
+## Tech stack
 
-```text
+| Component | Technology |
+|---|---|
+| API | FastAPI |
+| Dense retrieval | FAISS + a Hugging Face sentence-embedding model (TODO: name the model) |
+| Keyword retrieval | BM25 |
+| Fusion | Reciprocal rank fusion |
+| LLM | Qwen 2.5 1.5B served by Ollama, CPU only |
+| Language | Python |
+
+---
+
+## Project structure
+
+```
 ResearchIQ/
-│
 ├── backend/
-│   │
-│   ├── app/
-│   │   ├── __init__.py
-│   │   ├── main.py
-│   │   ├── pdf_processor.py
-│   │   ├── chunker.py
-│   │   ├── embeddings.py
-│   │   ├── vector_store.py
-│   │   ├── paper_search.py
-│   │   ├── llm.py
-│   │   └── rag.py
-│   │
-│   ├── data/
-│   │   └── papers/
-│   │
-│   └── tests/
-│
-├── data/
-│   └── index/
-│
-├── docs/
-├── notebooks/
-├── tests/
-├── .gitignore
-├── requirements.txt
+│   └── app/
+│       ├── rag.py                 # answer_question(): retrieval -> context -> prompt -> answer
+│       ├── paper_search.py        # index loading, dense search, BM25, hybrid search
+│       ├── numeric_grounding.py   # metric detection, evidence resolution, answer validation
+│       ├── llm.py                 # Ollama client, NUM_PREDICT
+│       └── evaluation/
+│           ├── evaluation_dataset.json   # 15 questions
+│           └── results/                  # baseline and final result files
 └── README.md
 ```
 
-*Note: The structure represents the intended organization of the project. Some directories and modules may be added or reorganized as development progresses.*
+TODO: add the remaining modules (API entry point, ingestion) and the evaluation script names.
 
 ---
 
-## 6. Core Components
+## Getting started
 
-### PDF Processor
-
-Responsible for extracting text from PDF documents.
-
-It uses PyMuPDF to extract content page by page, allowing the application to associate each extracted text segment with its original page number.
-
-### Text Chunker
-
-Splits extracted text into smaller segments using a configurable chunk size and overlap.
-
-Chunking improves retrieval by allowing the system to identify specific sections of a document instead of processing an entire paper as one large text block.
-
-### Embedding Model
-
-ResearchIQ uses `all-MiniLM-L6-v2` from Sentence Transformers.
-
-The model converts textual content into 384-dimensional dense vector representations.
-
-Since both document chunks and user queries are embedded using the same model, they can be compared in a shared semantic vector space.
-
-### FAISS Vector Search
-
-FAISS is used for efficient similarity-based retrieval.
-
-The project uses `IndexFlatIP`, which performs exact inner-product similarity search.
-
-Since embeddings are normalized, inner-product scores correspond to cosine similarity.
-
-### RAG Pipeline
-
-The RAG module coordinates retrieval and generation.
-
-It retrieves relevant passages, constructs a context-aware prompt, sends the prompt to the language model, and returns the generated answer along with source information.
-
-### LLM Integration
-
-ResearchIQ integrates Qwen 2.5 1.5B through Ollama.
-
-The model runs locally and receives prompts containing retrieved research paper passages.
-
-This avoids requiring a paid external LLM API for the current implementation.
-
-### FastAPI Backend
-
-FastAPI exposes the application functionality through HTTP endpoints.
-
-The API layer is separated from the underlying RAG implementation, allowing the AI pipeline to be accessed independently of the eventual frontend.
-
----
-
-## 7. API Documentation
-
-The backend currently exposes the following endpoints.
-
-### GET /
-
-Checks whether the ResearchIQ API is running.
-
-**Endpoint:**
-
-```http
-GET /
-```
-
-**Example response:**
-
-```json
-{
-    "message": "Welcome to ResearchIQ API!",
-    "status": "Running"
-}
-```
-
-### POST /ask
-
-Accepts a natural-language question and returns an answer generated using the RAG pipeline.
-
-**Endpoint:**
-
-```http
-POST /ask
-```
-
-**Request Body:**
-
-```json
-{
-    "question": "What is the role of self-attention in the Transformer architecture?"
-}
-```
-
-**Example response structure:**
-
-```json
-{
-    "question": "What is the role of self-attention in the Transformer architecture?",
-    "answer": "Generated answer based on the retrieved research paper context.",
-    "sources": [
-        {
-            "page": 5,
-            "similarity": 0.6527
-        }
-    ]
-}
-```
-
-The actual response content and source scores depend on the query and retrieved passages.
-
-### Interactive API Documentation
-
-FastAPI automatically generates interactive API documentation using Swagger UI.
-
-After starting the backend, access:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-Use the documentation interface to inspect endpoints and submit test requests.
-
----
-
-## 8. Installation and Setup
-
-### Prerequisites
-
-Install the following before running the application:
-
-- Python 3.10 or later
-- Git
-- Ollama
-- Visual Studio Code (recommended)
-
-### Step 1: Clone the Repository
+**Prerequisites:** Python 3.10+, [Ollama](https://ollama.com), and enough RAM to run a 1.5B model.
 
 ```bash
-git clone (https://github.com/Srikeerthi05/ResearchIQ)
+# 1. Clone and enter the project
+git clone https://github.com/Srikeerthi05/ResearchIQ.git   # TODO: confirm repo URL
 cd ResearchIQ
-```
 
-### Step 2: Create a Virtual Environment
-
-```bash
+# 2. Create a virtual environment and install dependencies
 python -m venv .venv
-```
-
-Activate it on Windows PowerShell:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
-
-### Step 3: Install Dependencies
-
-```bash
+.venv\Scripts\activate          # Windows
+# source .venv/bin/activate     # macOS / Linux
 pip install -r requirements.txt
+
+# 3. Pull the model
+ollama pull qwen2.5:1.5b        # TODO: confirm the exact tag you use
+
+# 4. Start the API
+uvicorn backend.app.main:app --reload   # TODO: confirm the module path
 ```
 
-### Step 4: Install and Configure Ollama
+TODO: document how to upload or index a paper and the question endpoint, with an example request and response.
 
-Install Ollama from:
-
-https://ollama.com/
-
-Download the required model:
-
-```bash
-ollama pull qwen2.5:1.5b
-```
-
-Verify that the model is available:
-
-```bash
-ollama list
-```
-
-### Step 5: Add a Research Paper
-
-Place the research paper PDF in the configured document directory.
-
-The current development configuration uses:
-
-```text
-data/papers/AttentionIsAllYouNeed.pdf
-```
-
-Make sure the filename and path match the configuration in the PDF ingestion or search module.
-
-### Step 6: Run the Application
-
-Navigate to the backend directory:
-
-```bash
-cd backend
-```
-
-Start the FastAPI server:
-
-```bash
-python -m uvicorn app.main:app --reload
-```
-
-The application should be available at:
-
-```text
-http://127.0.0.1:8000
-```
-
-### Step 7: Test the API
-
-Open the interactive documentation:
-
-```text
-http://127.0.0.1:8000/docs
-```
-
-Expand `POST /ask`, select **Try it out**, provide a question, and execute the request.
+The first request after starting Ollama is slow because the model has to load. Later requests reuse it.
 
 ---
 
-## 9. Retrieval and Relevance
+## Evaluation
 
-ResearchIQ uses semantic similarity rather than relying exclusively on keyword matching.
+**Setup:** 15 questions on *Attention Is All You Need*, hybrid retrieval, `window=0`, Qwen 2.5 1.5B on CPU. Answers were reviewed manually against the paper. The harness saves, for every question, the generated answer, retrieved chunks, final context and a truncation flag, so each failure can be classified afterwards without rerunning the model:
 
-For example, a question about the purpose of attention mechanisms can retrieve relevant passages even when the document uses different wording.
+| Failure type | Question it answers |
+|---|---|
+| Retrieval | Is the needed fact in the retrieved context at all? |
+| Numerical grounding | Is it in the context, but the model attached it to the wrong label? |
+| Generation limit | Was the answer cut off by the token cap? |
 
-The retrieval process uses normalized embeddings and cosine similarity through FAISS inner-product search.
+**Result: 13/15 correct (86.7%).**
 
-A configurable similarity threshold helps filter unrelated queries.
+### What changed and why
 
-However, similarity scores are not guaranteed measures of factual correctness. Thresholds must be evaluated against representative relevant and irrelevant questions.
+| Change | Reason |
+|---|---|
+| Neighbor expansion `window=1` -> `window=0` | Smaller prompts: prompt tokens dropped 41.5% (9,678 -> 5,661) on a 5-question benchmark |
+| Forward chunk for split tables | A table row can be split across chunks; one value needed for a question was in the next chunk |
+| Compact prompt | A long rule list was replaced by short instructions and a conciseness rule |
+| `NUM_PREDICT` 100 -> 150 | 4 of 15 answers were cut off mid-sentence in the baseline run |
+| Narrower numeric routing | "layers" and "heads" triggered the number guard on a conceptual question |
 
----
+### Measurements and what they do and don't show
 
-## 10. Hallucination Control and Source Grounding
-
-An important design goal of ResearchIQ is to reduce unsupported responses.
-
-The current implementation uses several grounding mechanisms:
-
-- Retrieved document passages are included in the LLM prompt.
-- The prompt instructs the model to answer using the supplied context.
-- The model is instructed to acknowledge when the paper does not contain the requested information.
-- Similarity thresholding filters low-relevance retrieval results.
-- Page metadata is maintained alongside retrieved chunks.
-
-These mechanisms improve grounding but do not guarantee that every generated statement is correct.
-
-Further improvements will include automated citation verification, answer-to-source validation, and systematic hallucination evaluation.
-
----
-
-## 11. Current Implementation Status
-
-The following functionality has been implemented and tested:
-
-- PDF text extraction.
-- Text chunking with overlap.
-- Semantic embedding generation.
-- FAISS-based similarity retrieval.
-- Local LLM integration through Ollama.
-- End-to-end RAG question answering.
-- Page-level source metadata retrieval.
-- Similarity-based relevance filtering.
-- Persistent vector index and chunk storage.
-- FastAPI application setup.
-- GET `/` endpoint.
-- POST `/ask` endpoint.
-- Interactive Swagger API testing.
+- **Prompt size:** the 41.5% reduction is the reliable number.
+- **Where time goes** (baseline run, 15 questions, warm model, the author's CPU): about 16 s prefill, about 9 s generation and about 3 s retrieval overhead per question, for a **27.5 s average**.
+- **Speed after the final changes was not measured**, because the final results file did not record timings. No speed improvement is claimed. The 15-20 s target is still open.
+- An earlier 5-question timing comparison (198 s -> 101.5 s) was probably flattered by prompt caching and is not used as evidence.
 
 ---
 
-## 12. Future Enhancements
+## Known limitations
 
-ResearchIQ is being developed further with the following planned improvements:
+| Question | Failure | Cause |
+|---|---|---|
+| Q13: regularization techniques | Lists "positional encodings" as a regularization technique | The paper's dropout sentence mentions positional encodings and the 1.5B model misreads it |
+| Q15: semi-supervised parsing F1 | Answers 91.3 instead of 92.7 | The correct value is in the retrieved context, but the flattened table row is attached to the wrong label |
 
-**Document Management**
-- Support uploading research papers through the API.
-- Support multiple PDF documents.
-- Maintain independent indexes or document metadata for different papers.
-- Implement document deletion and re-indexing.
-
-**Advanced Retrieval**
-- Experiment with alternative chunking strategies.
-- Implement hybrid search combining semantic and keyword retrieval.
-- Explore reranking models for improved retrieval precision.
-- Optimize retrieval parameters using evaluation datasets.
-
-**Answer Quality**
-- Implement citation verification.
-- Improve context selection and prompt construction.
-- Evaluate hallucination rates.
-- Add structured answer evaluation and retrieval metrics.
-
-**Application Development**
-- Develop a React-based frontend.
-- Build a conversational interface.
-- Add document management and source navigation.
-- Improve error handling and request validation.
-
-**Deployment**
-- Containerize the application using Docker.
-- Deploy the backend.
-- Add logging and monitoring.
-- Improve performance and scalability.
+The numeric guard blocks numbers that are not in the retrieved text. It does **not** detect a real number that belongs to a different row, column or model, as Q15 shows. A small model also reads flattened PDF tables poorly.
 
 ---
 
-## 13. Learning Outcomes
+## Lessons learned
 
-This project demonstrates practical implementation of several important AI engineering concepts:
-
-- Retrieval-Augmented Generation architecture.
-- Semantic search and dense vector representations.
-- Text preprocessing and chunking strategies.
-- Vector indexing and similarity search using FAISS.
-- Integration of locally hosted Large Language Models.
-- Prompt engineering and context grounding.
-- Building REST APIs with FastAPI.
-- Request validation using Pydantic.
-- Separating AI processing logic from API and application layers.
-- Persistent storage of vector indexes and metadata.
+- **Measure before changing anything.** Saving the retrieved context per question turned "the model is wrong" into three separate, checkable failure types.
+- **Fixing one bucket at a time works.** Truncation, a routing false positive and a table-boundary problem looked like one reliability issue but had unrelated causes and fixes.
+- **A cheap regex can do real damage.** A broad numeric-intent pattern replaced correct answers; a narrow one fixed it.
+- **Know what a guard cannot catch.** Validating that numbers exist in the text is not the same as validating that they belong to the right fact.
 
 ---
 
-## 14. Acknowledgements and References
+## Roadmap
 
-- [Sentence Transformers](https://www.sbert.net/)
-- [FAISS](https://github.com/facebookresearch/faiss)
-- [Ollama](https://ollama.com/)
-- [FastAPI](https://fastapi.tiangolo.com/)
-- [PyMuPDF](https://pymupdf.readthedocs.io/)
-- [Qwen Models](https://huggingface.co/Qwen)
+- Table-aware ingestion: rewrite table rows as one `label | setting | value` line each
+- Cache the BM25 index per document and drop the extra dense search in the hybrid gate
+- Record wall time and truncation in every evaluation run
+- Test top-k 4, and a larger model reserved for numeric or table questions
+- Evaluate on more papers than the one used so far
 
 ---
 
-## Project Vision
+## Author
 
-ResearchIQ aims to make technical research more accessible by combining semantic retrieval with grounded language generation.
+Sri Keerthi ([@Srikeerthi05](https://github.com/Srikeerthi05))
 
-The long-term goal is to develop a research assistant capable of processing multiple academic documents, retrieving precise evidence, and providing reliable, source-supported explanations through an intuitive interface.
+## License
+
+TODO: choose a license.
