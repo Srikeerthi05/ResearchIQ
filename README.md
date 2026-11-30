@@ -71,7 +71,7 @@ The prompt is a short instruction block (answer only from the context, cite page
 | Component | Technology |
 |---|---|
 | API | FastAPI |
-| Dense retrieval | FAISS + a Hugging Face sentence-embedding model (TODO: name the model) |
+| Dense retrieval | FAISS + a Hugging Face sentence-embedding model |
 | Keyword retrieval | BM25 |
 | Fusion | Reciprocal rank fusion |
 | LLM | Qwen 2.5 1.5B served by Ollama, CPU only |
