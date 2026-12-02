@@ -1,90 +1,713 @@
+import re
 
 from backend.app.paper_search import (
     load_document_index,
-    search_paper
+    search_paper,
+    build_bm25_retriever,
+    hybrid_search
 )
 
 from backend.app.llm import generate_answer
 
+from backend.app.numeric_grounding import (
+    find_metric_values,
+    resolve_numeric_evidence,
+    format_ambiguous_answer,
+    disagreement_note,
+    generate_grounded_numeric_answer,
+    guard_context_numbers,
+    detect_metric,
+    is_numeric_question,
+    find_missing_entities,
+    not_in_document_answer,
+    squash,
+)
 
-def answer_question(question, document_id):
+
+# Hybrid mode has no similarity score of its own, so it is gated by the dense
+# top-1 similarity: below this, nothing in the paper is relevant to the
+# question. Deliberately lower than the dense floor (0.30): measured on the
+# evaluation set, legitimate hybrid wins scored as low as 0.28 while clearly
+# off-topic questions scored <= 0.14. Provisional - re-tune with more data.
+HYBRID_FLOOR = 0.25
+
+# Decline questions that name something the paper never mentions
+# ("BERT", "Romanian"), whether or not the question is numeric.
+# Set to False to restrict the check to numeric questions.
+CHECK_ENTITIES_ALL_QUESTIONS = True
+# Table rows can be split across a chunk boundary: the label ends one chunk and
+# its value starts the next. For a number-heavy chunk that ends without sentence
+# punctuation, the next chunk is added too.
+FORWARD_EXPAND_TABLES = True
+TABLE_NUMBER_THRESHOLD = 12
+
+# Short instructions instead of the long rule list (~350 tokens of every prompt).
+COMPACT_PROMPT = True
+
+def expand_with_neighbors(results, all_chunks, window=1):
+
+
+    """
+    Expand retrieved chunks while preserving retrieval priority.
+    Avoid duplicate chunks.
+    """
+
+    selected_chunks = {}
+    ordered_ids = []
+
+    for result in results:
+        chunk_id = result["chunk_id"]
+
+        start = max(0, chunk_id - window)
+        end = min(len(all_chunks), chunk_id + window + 1)
+
+        for idx in range(start, end):
+
+            if idx not in selected_chunks:
+                chunk = all_chunks[idx].copy()
+                chunk["chunk_id"] = idx
+
+                selected_chunks[idx] = chunk
+                ordered_ids.append(idx)
+
+    return [
+        selected_chunks[idx]
+        for idx in ordered_ids
+    ]
+def add_forward_neighbors_for_split_tables(context_chunks, all_chunks):
+    have = {chunk["chunk_id"] for chunk in context_chunks}
+    expanded = []
+
+    for chunk in context_chunks:
+        expanded.append(chunk)
+
+        text = chunk["text"].rstrip()
+        next_id = chunk["chunk_id"] + 1
+
+        if (
+            next_id < len(all_chunks)
+            and next_id not in have
+            and not text.endswith((".", "!", "?"))
+            and len(re.findall(r"\d+(?:\.\d+)?", text)) >= TABLE_NUMBER_THRESHOLD
+        ):
+            extra = all_chunks[next_id].copy()
+            extra["chunk_id"] = next_id
+            expanded.append(extra)
+            have.add(next_id)
+
+    return expanded
+
+
+def build_compact_prompt(question, prompt_context, evidence_text, numeric):
+    parts = [
+        "Be concise: answer in at most 3 sentences. "
+        "You are ResearchIQ, a research paper assistant. "
+        "Answer using ONLY the context below. "
+        "Answer every part of the question and nothing unrelated. "
+        "Cite pages as [Page N]. "
+        "If the context does not contain the answer, say so."
+    ]
+
+    if numeric:
+        parts.append(
+            "For numbers: match the exact model, dataset, task and metric asked "
+            "about. Read each table row label together with its column header, and "
+            "never use a value from a different row, task or dataset. If the value "
+            "is not clearly in the context, say so instead of guessing."
+        )
+
+    if evidence_text:
+        parts.append("Extracted evidence:\n" + evidence_text)
+
+    parts.append(f"CONTEXT:\n{prompt_context}")
+    parts.append(f"QUESTION: {question}\nANSWER:")
+
+    return "\n\n".join(parts)
+
+# ----------------------------------------------------------------------
+# Prompt-size controls. The deterministic checks (evidence extraction, the
+# numeric guard, the disagreement note) always see the FULL context; only the
+# text sent to the LLM is trimmed.
+# ----------------------------------------------------------------------
+
+MIN_OVERLAP_CHARS = 40
+
+# Optional cap on the context sent to the LLM, in characters. None = no cap:
+# only the lossless overlap removal below applies. With a cap, chunks are kept
+# in retrieval-priority order and whole chunks are dropped from the end.
+# Choose a value with eval_retrieval_only.py, never by guesswork.
+MAX_PROMPT_CONTEXT_CHARS = None
+
+
+def _strip_prefix_overlap(prev_text, text):
+    """Drop the start of `text` that merely repeats the end of prev_text."""
+    for n in range(min(len(prev_text), len(text)), MIN_OVERLAP_CHARS - 1, -1):
+        if prev_text.endswith(text[:n]):
+            return text[n:].lstrip()
+    return text
+
+
+def _strip_suffix_overlap(text, next_text):
+    """Drop the end of `text` that merely repeats the start of next_text."""
+    for n in range(min(len(text), len(next_text)), MIN_OVERLAP_CHARS - 1, -1):
+        if text.endswith(next_text[:n]):
+            return text[:-n].rstrip()
+    return text
+
+
+def build_prompt_context(context_chunks, max_chars=None, dedupe=True):
+    """
+    Context text for the LLM prompt.
+
+    Adjacent chunks overlap (the end of chunk N is repeated at the start of
+    chunk N+1), so expanding neighbours sends the same text twice. With
+    dedupe=True each overlap is removed from whichever chunk is added second;
+    the removed text is an exact copy of text already in the prompt, so
+    nothing is lost.
+    """
+    included = {}
+    parts = []
+    used = 0
+
+    for chunk in context_chunks:
+
+        chunk_id = chunk["chunk_id"]
+        text = chunk["text"]
+
+        if dedupe:
+
+            if chunk_id - 1 in included:
+                text = _strip_prefix_overlap(included[chunk_id - 1], text)
+
+            if chunk_id + 1 in included:
+                text = _strip_suffix_overlap(text, included[chunk_id + 1])
+
+            if not text.strip():
+                continue
+
+        part = (
+            f"[Page {chunk['page_number']} | Chunk {chunk_id}]\n{text}"
+        )
+
+        if max_chars and parts and used + len(part) > max_chars:
+            break
+
+        included[chunk_id] = chunk["text"]
+        parts.append(part)
+        used += len(part) + 2
+
+    return "\n\n".join(parts)
+
+
+def extract_direct_numeric_evidence(question, context, require_model=True):
+    """
+    Find numerical evidence explicitly associated with
+    the metric, task and model mentioned in the question.
+    """
+
+    question_lower = question.lower()
+
+    # Step 1: Identify the evaluation metric
+
+    metric = detect_metric(question_lower)
+
+    if not metric:
+        return []
+
+    # Step 2: Identify the task
+
+    task_match = re.search(
+        r"\bon the (.+?)\s+task\b",
+        question_lower
+    )
+
+    task_phrase = (
+        task_match.group(1).strip()
+        if task_match else None
+    )
+
+    # Step 3: Identify the requested model
+
+    model_match = re.search(
+        r"\b([\w-]+)\s*\(([^)]+)\)",
+        question_lower
+    )
+
+    model_phrase = (
+        model_match.group(0)
+        if model_match else None
+    )
+
+    # Step 4: Prepare evidence collection
+
+    evidence = []
+    seen_evidence = set()
+
+    # Split context into individual chunks
+
+    blocks = re.split(
+        r"(?=\[Page \d+ \| Chunk \d+\])",
+        context
+    )
+
+    for block in blocks:
+
+        page_match = re.search(
+            r"\[Page (\d+)",
+            block
+        )
+
+        page = (
+            int(page_match.group(1))
+            if page_match else None
+        )
+
+        # Collapse line breaks / repeated spaces from PDF extraction
+
+        block = re.sub(r"\s+", " ", block)
+
+        # Split into sentences without splitting decimals
+
+        sentences = re.split(
+            r"(?<=[.!?])\s+(?=[A-Z])",
+            block
+        )
+
+        for sentence in sentences:
+
+            sentence_lower = sentence.lower()
+
+            # Require the requested metric
+
+            if not re.search(
+                rf"\b{re.escape(metric)}\b",
+                sentence_lower
+            ):
+                continue
+
+            # Require the requested task when available
+
+            if (
+                task_phrase
+                and squash(task_phrase) not in squash(sentence_lower)
+            ):
+                continue
+
+            # Require the requested model when available
+
+            if (
+                require_model
+                and model_phrase
+                and squash(model_phrase) not in squash(sentence_lower)
+            ):
+                continue
+
+            # Extract values reported for the metric
+            # (margins such as "by more than 2.0 BLEU" are excluded)
+
+            for found in find_metric_values(sentence_lower, metric):
+
+                value = found["value"]
+
+                evidence_key = (
+                    value,
+                    page,
+                    sentence.strip()
+                )
+
+                if evidence_key not in seen_evidence:
+
+                    seen_evidence.add(evidence_key)
+
+                    evidence.append({
+                        "value": value,
+                        "metric": metric,
+                        "strength": found["strength"],
+                        "page": page,
+                        "text": sentence.strip()
+                    })
+
+    return evidence
+
+
+def answer_question(
+    question,
+    document_id,
+    retrieval_method="dense"
+):
 
     # Step 1: Load document index
+
     index, all_chunks = load_document_index(document_id)
 
     # Step 2: Retrieve relevant chunks
-    results = search_paper(
-        question,
-        index,
-        all_chunks,
-        k=3
-    )
 
-    # Step 3: Check relevance
-    SIMILARITY_THRESHOLD = 0.30
+    if retrieval_method == "dense":
 
-    if not results or results[0]["similarity"] < SIMILARITY_THRESHOLD:
-
-        return {
-            "answer": (
-                "I couldn't find relevant information "
-                "in the research paper to answer this question."
-            ),
-            "sources": [],
-            "context": "",
-            "retrieved_chunks": []
-        }
-
-    # Step 4: Prepare context
-    context_parts = []
-
-    for result in results:
-
-        context_parts.append(
-            f"\n[Page {result['page_number']}]\n"
-            f"{result['text']}\n"
+        results = search_paper(
+            question,
+            index,
+            all_chunks,
+            k=5
         )
 
-    context = "\n".join(context_parts)
+        if (
+            not results
+            or results[0]["similarity"] < 0.30
+        ):
+            return {
+                "answer": (
+                    "I couldn't find relevant information "
+                    "in the document to answer this question."
+                ),
+                "sources": [],
+                "context": "",
+                "retrieved_chunks": [],
+                "context_chunks": [],
+                "numeric_evidence": [],
+                "retrieval_method": retrieval_method
+            }
 
-    # Step 5: Build prompt
+    elif retrieval_method == "hybrid":
+
+        bm25 = build_bm25_retriever(all_chunks)
+
+        results = hybrid_search(
+            question,
+            index,
+            all_chunks,
+            bm25,
+            k=5
+        )
+
+        gate = search_paper(
+            question,
+            index,
+            all_chunks,
+            k=1
+        )
+
+        if (
+            not results
+            or not gate
+            or gate[0]["similarity"] < HYBRID_FLOOR
+        ):
+            return {
+                "answer": (
+                    "I couldn't find relevant information "
+                    "in the document to answer this question."
+                ),
+                "sources": [],
+                "context": "",
+                "retrieved_chunks": [],
+                "context_chunks": [],
+                "numeric_evidence": [],
+                "retrieval_method": retrieval_method
+            }
+
+    else:
+        raise ValueError(
+            "Invalid retrieval method. "
+            "Choose 'dense' or 'hybrid'."
+        )
+
+    # Step 3: Expand retrieved chunks
+
+    context_chunks = expand_with_neighbors(
+        results,
+        all_chunks,
+        window=0
+    )
+    if FORWARD_EXPAND_TABLES:
+            context_chunks = add_forward_neighbors_for_split_tables(
+            context_chunks,
+            all_chunks
+        )
+    # Step 4: Debug retrieval and context ordering
+
+    print("\n" + "=" * 50)
+    print("RESEARCHIQ RETRIEVAL DEBUG")
+    print("=" * 50)
+
+    print(
+        "Retrieved chunk order:",
+        [r["chunk_id"] for r in results]
+    )
+
+    print(
+        "Expanded context order:",
+        [c["chunk_id"] for c in context_chunks]
+    )
+
+    print("=" * 50)
+
+    # Step 5: Prepare context
+
+    context_parts = []
+
+    for chunk in context_chunks:
+
+        context_parts.append(
+            f"[Page {chunk['page_number']} | "
+            f"Chunk {chunk['chunk_id']}]\n"
+            f"{chunk['text']}"
+        )
+
+    context = "\n\n".join(context_parts)
+
+    # Shorter text for the LLM prompt (overlap removed, optional cap).
+    # Everything deterministic keeps using the full `context`.
+
+    prompt_context = build_prompt_context(
+        context_chunks,
+        MAX_PROMPT_CONTEXT_CHARS
+    )
+
+    # Step 6: Extract direct numerical evidence
+
+    numeric_evidence = extract_direct_numeric_evidence(
+        question,
+        context
+    )
+
+    print("\nNUMERICAL EVIDENCE:")
+    print(numeric_evidence)
+
+    # Convert extracted evidence into readable text
+
+    if numeric_evidence:
+
+        evidence_text = "\n".join(
+            [
+                f"Value: {item['value']} | "
+                f"Metric: {item['metric']} | "
+                f"Page: {item['page']} | "
+                f"Evidence: {item['text']}"
+                for item in numeric_evidence
+            ]
+        )
+
+    else:
+
+        evidence_text = (
+            "No directly matching numerical evidence "
+            "was extracted. Do not guess numerical values."
+        )
+
+    # Step 7: Build research-paper focused prompt
+
     prompt = f"""
-You are ResearchIQ, an AI research assistant.
+You are ResearchIQ, an AI research paper assistant.
 
-Answer using ONLY the research paper context below.
+Answer the user's question using ONLY the research paper
+context provided below.
 
-Rules:
-1. Do not use outside knowledge.
-2. If the answer is unavailable, say so.
-3. Include page references using [Page N].
-4. Never invent facts or page numbers.
-5. Keep the answer clear and concise.
+STRICT RULES:
 
-Research Paper Context:
-{context}
+1. Use only information explicitly supported by the context.
+2. Never invent facts, numerical values, or conclusions.
+3. Answer the exact question without unrelated details.
+4. Preserve the paper's technical terminology.
+5. Do not confuse different models, datasets, tasks,
+   or evaluation metrics.
+6. Include page references for factual claims.
+7. If evidence is insufficient, say so clearly.
 
-User Question:
+NUMERICAL EVIDENCE RULES:
+
+8. For numerical questions, identify the exact model,
+   dataset, task, and metric requested.
+9. Associate each numerical value with its corresponding
+   label. Never assume nearby numbers belong to the
+   same task.
+10. When reading tables, interpret row labels and column
+    headers together.
+11. If multiple values appear, distinguish which value
+    answers the exact question.
+12. Prefer explicit statements in the paper that directly
+    describe the requested result.
+13. Check whether other passages independently confirm
+    the selected value.
+14. If the evidence is ambiguous or contradictory,
+    explain the ambiguity rather than guessing.
+
+IMPORTANT NUMERICAL EVIDENCE:
+
+The following evidence was extracted from passages that
+match the requested metric, task and model.
+
+{evidence_text}
+
+Use this evidence when answering numerical questions.
+Do not substitute a value from a different dataset or task.
+The evidence is supporting information, not permission
+to invent facts.
+
+ANSWER FORMAT:
+
+- Give a direct answer first.
+- Be concise and technically accurate.
+- Include relevant page citations in [Page N] format.
+- Do not include unsupported explanations.
+
+RESEARCH PAPER CONTEXT:
+
+{prompt_context}
+
+USER QUESTION:
+
 {question}
 
-Answer:
+ANSWER:
 """
+    if COMPACT_PROMPT:
+        prompt = build_compact_prompt(
+            question,
+            prompt_context,
+            evidence_text if numeric_evidence else None,
+            is_numeric_question(question)
+        )
+    # Step 8: Generate answer. Numeric questions are grounded in the
+    # resolved evidence and validated after generation.
 
-    # Step 6: Generate answer
-    answer = generate_answer(prompt)
+    numeric_resolution = resolve_numeric_evidence(numeric_evidence)
+    numeric_validation = None
 
-    # Step 7: Collect sources
+    # A question about something the paper never mentions ("Romanian",
+    # "GPT-3", "BERT") cannot be answered from it: decline without spending
+    # an LLM call.
+
+    missing_terms = (
+        find_missing_entities(question, all_chunks)
+        if (CHECK_ENTITIES_ALL_QUESTIONS or is_numeric_question(question))
+        else []
+    )
+
+    if missing_terms:
+
+        answer = not_in_document_answer(missing_terms)
+
+        numeric_validation = {
+            "status": "entity_not_in_document",
+            "missing": missing_terms
+        }
+
+    elif numeric_resolution["status"] == "resolved":
+
+        answer, numeric_validation = generate_grounded_numeric_answer(
+            question,
+            numeric_resolution,
+            generate_answer
+        )
+
+    elif numeric_resolution["status"] == "ambiguous":
+
+        answer = format_ambiguous_answer(numeric_resolution)
+
+    else:
+
+        answer = generate_answer(prompt)
+
+        # Numeric question but no direct evidence: make sure the answer
+        # does not contain numbers that are absent from the context.
+
+        if is_numeric_question(question):
+
+            answer, numeric_validation = guard_context_numbers(
+                question,
+                answer,
+                context,
+                generate_answer,
+                prompt
+            )
+
+            # Report (never resolve) disagreement between passages: look at
+            # the same task without requiring the model name, and add a note
+            # if the values differ. Only for answers that passed the guard.
+
+            if (
+                detect_metric(question.lower())
+                and numeric_validation["status"] == "context_grounded"
+            ):
+                note = disagreement_note(
+                    extract_direct_numeric_evidence(
+                        question,
+                        context,
+                        require_model=False
+                    )
+                )
+
+                if note:
+                    answer = f"{answer}\n\n{note}"
+
+    # Step 9: Collect source information
+
     sources = []
 
     for result in results:
 
-        sources.append({
+        source = {
             "page": result["page_number"],
-            "similarity": round(result["similarity"], 4)
-        })
+            "chunk_id": result["chunk_id"]
+        }
+
+        if retrieval_method == "dense":
+
+            source["similarity"] = round(
+                result["similarity"], 4
+            )
+
+        else:
+
+            source["rrf_score"] = round(
+                result["rrf_score"], 6
+            )
+
+        sources.append(source)
+
+    # Step 10: Return response
 
     return {
         "answer": answer,
         "sources": sources,
         "context": context,
-        "retrieved_chunks": results
+        "retrieved_chunks": results,
+        "context_chunks": context_chunks,
+        "numeric_evidence": numeric_evidence,
+        "numeric_resolution": {
+            "status": numeric_resolution["status"],
+            "values": numeric_resolution["values"]
+        },
+        "numeric_validation": numeric_validation,
+        "retrieval_method": retrieval_method
     }
+
+
+# Standalone test for numerical evidence extraction
+
+if __name__ == "__main__":
+
+    test_question = (
+        "What BLEU score did the Transformer (big) "
+        "achieve on the WMT 2014 English-to-German "
+        "translation task?"
+    )
+
+    test_context = """
+    [Page 8 | Chunk 45]
+    On the WMT 2014 English-to-German translation task,
+    the big transformer model (Transformer (big) in Table 2)
+    establishes a new state-of-the-art BLEU score of 28.4.
+
+    [Page 8 | Chunk 46]
+    On the WMT 2014 English-to-French translation task,
+    our big model achieves a BLEU score of 41.0.
+    """
+
+    evidence = extract_direct_numeric_evidence(
+        test_question,
+        test_context
+    )
+
+    print("\nNUMERICAL EVIDENCE TEST")
+    print(evidence)

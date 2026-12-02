@@ -1,7 +1,9 @@
 
 from pathlib import Path
+import re
 
 import faiss
+from rank_bm25 import BM25Okapi
 
 from backend.app.pdf_processor import extract_text_from_pdf
 from backend.app.chunker import chunk_text
@@ -11,6 +13,13 @@ from backend.app.vector_store import (
     load_vector_store,
     vector_store_exists
 )
+
+
+RRF_K = 60
+
+
+def tokenize(text):
+    return re.findall(r"\b\w+\b", text.lower())
 
 
 def build_search_index(pdf_path, document_id):
@@ -103,6 +112,98 @@ def search_paper(query, index, all_chunks, k=3):
             "page_number": all_chunks[idx]["page_number"],
             "text": all_chunks[idx]["text"],
             "chunk_id": int(idx)
+        })
+
+    return results
+
+
+def build_bm25_retriever(all_chunks):
+
+    tokenized_corpus = [
+        tokenize(chunk["text"])
+        for chunk in all_chunks
+    ]
+
+    return BM25Okapi(tokenized_corpus)
+
+
+def hybrid_search(
+    query,
+    index,
+    all_chunks,
+    bm25,
+    k=5
+):
+
+    if index.ntotal == 0 or not all_chunks:
+        return []
+
+    query_embedding = generate_embeddings([query])
+
+    # Dense rankings
+    _, dense_indices = index.search(
+        query_embedding,
+        len(all_chunks)
+    )
+
+    dense_ranks = {
+        int(chunk_id): rank
+        for rank, chunk_id in enumerate(
+            dense_indices[0],
+            start=1
+        )
+    }
+
+    # BM25 rankings
+    bm25_scores = bm25.get_scores(tokenize(query))
+
+    bm25_order = sorted(
+        range(len(bm25_scores)),
+        key=lambda idx: bm25_scores[idx],
+        reverse=True
+    )
+
+    bm25_ranks = {
+        chunk_id: rank
+        for rank, chunk_id in enumerate(
+            bm25_order,
+            start=1
+        )
+    }
+
+    # Reciprocal Rank Fusion
+    fused_scores = {}
+
+    for chunk_id in range(len(all_chunks)):
+
+        dense_rank = dense_ranks[chunk_id]
+        bm25_rank = bm25_ranks[chunk_id]
+
+        fused_scores[chunk_id] = (
+            1 / (RRF_K + dense_rank)
+            + 1 / (RRF_K + bm25_rank)
+        )
+
+    ranked_chunks = sorted(
+        fused_scores,
+        key=fused_scores.get,
+        reverse=True
+    )[:min(k, len(all_chunks))]
+
+    results = []
+
+    for chunk_id in ranked_chunks:
+
+        chunk = all_chunks[chunk_id]
+
+        results.append({
+            "document_id": chunk["document_id"],
+            "chunk_id": chunk_id,
+            "page_number": chunk["page_number"],
+            "text": chunk["text"],
+            "rrf_score": fused_scores[chunk_id],
+            "dense_rank": dense_ranks[chunk_id],
+            "bm25_rank": bm25_ranks[chunk_id]
         })
 
     return results

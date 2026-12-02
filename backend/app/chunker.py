@@ -1,5 +1,5 @@
 
-def chunk_text(text, chunk_size=150, overlap=30):
+def chunk_text(text, chunk_size=100, overlap=20):
     words = text.split()
     chunks = []
 

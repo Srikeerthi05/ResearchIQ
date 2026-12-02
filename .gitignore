@@ -1,22 +1,3 @@
-# Python
-__pycache__/
-*.pyc
-.venv/
-
-# Environment variables
-.env
-
-# Testing
-.pytest_cache/
-
-# IDE
-.vscode/
-
-# Generated data
-data/processed/
-
-.history/
-desktop.ini
 
 # Python
 __pycache__/
@@ -24,20 +5,31 @@ __pycache__/
 
 # Virtual environments
 .venv/
+venv/
 
 # Environment variables and secrets
 .env
 **/.env
 
-# Generated FAISS storage
-data/index/
+# Testing
+.pytest_cache/
 
-# Generated data
-data/processed/
-
-# Editor files
+# IDE and editor files
+.vscode/
 .history/
 desktop.ini
 
-# Uploaded PDF documents
+# Generated FAISS storage
+data/index/
+
+# Generated and processed data
+data/processed/
 data/uploads/
+
+# Scratch files and backups
+*.bak
+*_before_patch.py
+answer_generation_log.txt
+evaluation_results.txt
+eval_results.json
+pending_hybrid_labels.json

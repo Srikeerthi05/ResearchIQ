@@ -1,4 +1,5 @@
 
+from typing import Literal
 from pathlib import Path
 from uuid import uuid4
 
@@ -37,6 +38,11 @@ class QuestionRequest(BaseModel):
         min_length=3,
         max_length=1000,
         description="Question about the research paper"
+    )
+
+    retrieval_method: Literal["dense", "hybrid"] = Field(
+        default="hybrid",
+        description="Retrieval method to use"
     )
 
 
@@ -139,14 +145,24 @@ def ask_question(request: QuestionRequest):
 
         result = answer_question(
             request.question,
-            request.document_id
+            request.document_id,
+            retrieval_method=request.retrieval_method
         )
+
+
+
+
 
         return {
             "document_id": request.document_id,
             "question": request.question,
             "answer": result["answer"],
-            "sources": result["sources"]
+            "sources": result["sources"],
+            "retrieval_method": result["retrieval_method"],
+            "numeric_evidence": result.get("numeric_evidence", []),
+            "context": result["context"],
+            "numeric_resolution": result.get("numeric_resolution"),
+            "numeric_validation": result.get("numeric_validation"),
         }
 
     except FileNotFoundError:

@@ -1,0 +1,205 @@
+{
+    "dense_retrieval": {
+        "configuration": "100_20",
+        "total_chunks": 81,
+        "precision_at_5": 0.49333333333333335,
+        "mrr_at_5": 0.8555555555555556
+    },
+    "hybrid_retrieval": {
+        "retrieval_method": "Hybrid Dense + BM25 (RRF)",
+        "precision_at_5": 0.5466666666666667,
+        "mrr_at_5": 0.8266666666666665
+    },
+    "overall_comparison": {
+        "precision_difference": 0.0533,
+        "mrr_difference": -0.0289,
+        "precision_improved_questions": 6,
+        "precision_declined_questions": 2,
+        "precision_unchanged_questions": 7,
+        "mrr_improved_questions": 1,
+        "mrr_declined_questions": 2,
+        "mrr_unchanged_questions": 12
+    },
+    "per_question_comparison": [
+        {
+            "question_number": 1,
+            "question": "What is the Transformer architecture?",
+            "dense_precision_at_5": 0.6,
+            "hybrid_precision_at_5": 0.8,
+            "precision_difference": 0.2,
+            "precision_status": "Improved",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 2,
+            "question": "What is self-attention?",
+            "dense_precision_at_5": 0.8,
+            "hybrid_precision_at_5": 0.6,
+            "precision_difference": -0.2,
+            "precision_status": "Declined",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 3,
+            "question": "What is multi-head attention?",
+            "dense_precision_at_5": 0.8,
+            "hybrid_precision_at_5": 0.8,
+            "precision_difference": 0.0,
+            "precision_status": "Same",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 4,
+            "question": "Why does the Transformer use positional encoding?",
+            "dense_precision_at_5": 0.4,
+            "hybrid_precision_at_5": 0.6,
+            "precision_difference": 0.2,
+            "precision_status": "Improved",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 5,
+            "question": "What is the role of feed-forward networks in the Transformer?",
+            "dense_precision_at_5": 0.4,
+            "hybrid_precision_at_5": 0.6,
+            "precision_difference": 0.2,
+            "precision_status": "Improved",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 6,
+            "question": "How are sinusoidal positional encodings calculated in the Transformer?",
+            "dense_precision_at_5": 0.2,
+            "hybrid_precision_at_5": 0.2,
+            "precision_difference": 0.0,
+            "precision_status": "Same",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 7,
+            "question": "Why did the authors choose sinusoidal positional encodings over learned positional embeddings?",
+            "dense_precision_at_5": 0.6,
+            "hybrid_precision_at_5": 0.6,
+            "precision_difference": 0.0,
+            "precision_status": "Same",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 8,
+            "question": "What three factors do the authors use to compare self-attention, recurrent, and convolutional layers?",
+            "dense_precision_at_5": 0.2,
+            "hybrid_precision_at_5": 0.2,
+            "precision_difference": 0.0,
+            "precision_status": "Same",
+            "dense_mrr_at_5": 0.3333333333333333,
+            "hybrid_mrr_at_5": 0.2,
+            "mrr_difference": -0.1333,
+            "mrr_status": "Declined"
+        },
+        {
+            "question_number": 9,
+            "question": "How does restricting self-attention to a local neighborhood affect the maximum path length?",
+            "dense_precision_at_5": 0.2,
+            "hybrid_precision_at_5": 0.4,
+            "precision_difference": 0.2,
+            "precision_status": "Improved",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 10,
+            "question": "What datasets were used to train the Transformer for English-to-German and English-to-French translation?",
+            "dense_precision_at_5": 0.0,
+            "hybrid_precision_at_5": 0.2,
+            "precision_difference": 0.2,
+            "precision_status": "Improved",
+            "dense_mrr_at_5": 0.0,
+            "hybrid_mrr_at_5": 0.2,
+            "mrr_difference": 0.2,
+            "mrr_status": "Improved"
+        },
+        {
+            "question_number": 11,
+            "question": "How many GPUs were used to train the Transformer, and how long did training take for the base and big models?",
+            "dense_precision_at_5": 0.6,
+            "hybrid_precision_at_5": 0.8,
+            "precision_difference": 0.2,
+            "precision_status": "Improved",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 0.5,
+            "mrr_difference": -0.5,
+            "mrr_status": "Declined"
+        },
+        {
+            "question_number": 12,
+            "question": "Which optimizer was used, and how did the learning rate change during training?",
+            "dense_precision_at_5": 0.4,
+            "hybrid_precision_at_5": 0.4,
+            "precision_difference": 0.0,
+            "precision_status": "Same",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 13,
+            "question": "What regularization techniques were used, and how did label smoothing affect model performance?",
+            "dense_precision_at_5": 0.6,
+            "hybrid_precision_at_5": 0.4,
+            "precision_difference": -0.2,
+            "precision_status": "Declined",
+            "dense_mrr_at_5": 0.5,
+            "hybrid_mrr_at_5": 0.5,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 14,
+            "question": "What BLEU score did the Transformer big model achieve on the English-to-German translation task?",
+            "dense_precision_at_5": 0.6,
+            "hybrid_precision_at_5": 0.6,
+            "precision_difference": 0.0,
+            "precision_status": "Same",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        },
+        {
+            "question_number": 15,
+            "question": "How well did the Transformer perform on English constituency parsing in the semi-supervised setting?",
+            "dense_precision_at_5": 1.0,
+            "hybrid_precision_at_5": 1.0,
+            "precision_difference": 0.0,
+            "precision_status": "Same",
+            "dense_mrr_at_5": 1.0,
+            "hybrid_mrr_at_5": 1.0,
+            "mrr_difference": 0.0,
+            "mrr_status": "Same"
+        }
+    ]
+}
