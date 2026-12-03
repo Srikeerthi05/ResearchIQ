@@ -32,14 +32,22 @@ def build_search_index(pdf_path, document_id):
 
     for page in pages:
 
+        # Normal text chunks
         chunks = chunk_text(page["text"])
-
         for chunk in chunks:
-
             all_chunks.append({
                 "document_id": document_id,
                 "page_number": page["page_number"],
                 "text": chunk
+            })
+
+        # Structured table row chunks
+        for table_row in page.get("table_rows", []):
+            all_chunks.append({
+                "document_id": document_id,
+                "page_number": page["page_number"],
+                "text": table_row,
+                "chunk_type": "table_row"
             })
 
     if not all_chunks:

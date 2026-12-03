@@ -10,6 +10,8 @@ from backend.app.paper_search import (
 from backend.app.llm import generate_answer
 
 from backend.app.numeric_grounding import (
+    normalize_question_terms,
+    expand_retrieval_query,
     find_metric_values,
     resolve_numeric_evidence,
     format_ambiguous_answer,
@@ -226,6 +228,10 @@ def extract_direct_numeric_evidence(question, context, require_model=True):
         if task_match else None
     )
 
+    if not task_phrase:
+        pair_match = re.search(r"\b[a-z]+-to-[a-z]+\b", question_lower)
+        task_phrase = pair_match.group(0) if pair_match else None
+
     # Step 3: Identify the requested model
 
     model_match = re.search(
@@ -336,6 +342,8 @@ def answer_question(
     retrieval_method="dense"
 ):
 
+    question = normalize_question_terms(question)
+    retrieval_query = expand_retrieval_query(question)
     # Step 1: Load document index
 
     index, all_chunks = load_document_index(document_id)
@@ -345,7 +353,7 @@ def answer_question(
     if retrieval_method == "dense":
 
         results = search_paper(
-            question,
+            retrieval_query,
             index,
             all_chunks,
             k=5
@@ -373,7 +381,7 @@ def answer_question(
         bm25 = build_bm25_retriever(all_chunks)
 
         results = hybrid_search(
-            question,
+            retrieval_query,
             index,
             all_chunks,
             bm25,

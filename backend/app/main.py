@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from backend.app.rag import answer_question
@@ -15,6 +16,19 @@ app = FastAPI(
     title="ResearchIQ API",
     description="AI-powered Multi-Document Research Assistant",
     version="2.0.0"
+)
+
+
+# Allow frontend to communicate with FastAPI
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000"
+    ],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -148,10 +162,6 @@ def ask_question(request: QuestionRequest):
             request.document_id,
             retrieval_method=request.retrieval_method
         )
-
-
-
-
 
         return {
             "document_id": request.document_id,
