@@ -683,9 +683,9 @@ Users should verify important scientific claims and numerical results against th
 
 ## Author
 
-**Bavanila Sri Keerthi**
+**Sri Keerthi Bavanila**
 
-B.Tech — Computer Science and Engineering (Data Science)
+B.Tech - Computer Science and Engineering (Data Science)
 
 Interests: AI Engineering, Retrieval-Augmented Generation,
 Machine Learning, and Data Science.
