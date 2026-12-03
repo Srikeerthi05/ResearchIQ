@@ -1,5 +1,5 @@
 
-# ResearchIQ — AI Research Paper Assistant
+# ResearchIQ - AI Research Paper Assistant
 
 A local, privacy-focused AI research assistant that enables users to upload research papers, ask natural language questions, and receive evidence-grounded answers with page-level source references.
 
