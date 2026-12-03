@@ -11,14 +11,15 @@ from backend.app.numeric_grounding import (
 )
 
 
-DOC = "b0099cd68380453c9fdcd230937636b1"
+DOC = "attn_tables_v3"
 
 QUESTIONS = [
     "How many parameters does the Transformer base model have?",
     "How many parameters does the Transformer big model have?",
     "What is the feed-forward dimension of the Transformer big model?",
     "How many attention heads does the Transformer big model have?",
-    "What is the dropout rate of the Transformer big model?"
+    "What is the dropout rate of the Transformer big model?",
+    "How well did the Transformer perform on English constituency parsing in the semi-supervised setting?"
 ]
 
 
