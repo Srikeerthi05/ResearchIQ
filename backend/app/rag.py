@@ -10,6 +10,8 @@ from backend.app.paper_search import (
 from backend.app.llm import generate_answer
 
 from backend.app.numeric_grounding import (
+    normalize_question_terms,
+    expand_retrieval_query,
     find_metric_values,
     resolve_numeric_evidence,
     format_ambiguous_answer,
@@ -45,41 +47,38 @@ TABLE_NUMBER_THRESHOLD = 12
 COMPACT_PROMPT = True
 
 def expand_with_neighbors(results, all_chunks, window=1):
-
-
-    """
-    Expand retrieved chunks while preserving retrieval priority.
-    Avoid duplicate chunks.
-    """
-
+    """Expand text neighbours; keep structured table rows independent."""
     selected_chunks = {}
     ordered_ids = []
 
     for result in results:
         chunk_id = result["chunk_id"]
+        if all_chunks[chunk_id].get("chunk_type") == "table_row":
+            candidate_ids = [chunk_id]
+        else:
+            start = max(0, chunk_id - window)
+            end = min(len(all_chunks), chunk_id + window + 1)
+            candidate_ids = [
+                idx for idx in range(start, end)
+                if all_chunks[idx].get("chunk_type") != "table_row"
+            ]
 
-        start = max(0, chunk_id - window)
-        end = min(len(all_chunks), chunk_id + window + 1)
-
-        for idx in range(start, end):
-
+        for idx in candidate_ids:
             if idx not in selected_chunks:
                 chunk = all_chunks[idx].copy()
                 chunk["chunk_id"] = idx
-
                 selected_chunks[idx] = chunk
                 ordered_ids.append(idx)
 
-    return [
-        selected_chunks[idx]
-        for idx in ordered_ids
-    ]
+    return [selected_chunks[idx] for idx in ordered_ids]
 def add_forward_neighbors_for_split_tables(context_chunks, all_chunks):
     have = {chunk["chunk_id"] for chunk in context_chunks}
     expanded = []
 
     for chunk in context_chunks:
         expanded.append(chunk)
+        if chunk.get("chunk_type") == "table_row":
+            continue
 
         text = chunk["text"].rstrip()
         next_id = chunk["chunk_id"] + 1
@@ -87,6 +86,7 @@ def add_forward_neighbors_for_split_tables(context_chunks, all_chunks):
         if (
             next_id < len(all_chunks)
             and next_id not in have
+            and all_chunks[next_id].get("chunk_type") != "table_row"
             and not text.endswith((".", "!", "?"))
             and len(re.findall(r"\d+(?:\.\d+)?", text)) >= TABLE_NUMBER_THRESHOLD
         ):
@@ -156,43 +156,35 @@ def _strip_suffix_overlap(text, next_text):
 
 
 def build_prompt_context(context_chunks, max_chars=None, dedupe=True):
-    """
-    Context text for the LLM prompt.
-
-    Adjacent chunks overlap (the end of chunk N is repeated at the start of
-    chunk N+1), so expanding neighbours sends the same text twice. With
-    dedupe=True each overlap is removed from whichever chunk is added second;
-    the removed text is an exact copy of text already in the prompt, so
-    nothing is lost.
-    """
+    """Strip overlaps only between normal text chunks; preserve table rows."""
     included = {}
     parts = []
     used = 0
 
     for chunk in context_chunks:
-
         chunk_id = chunk["chunk_id"]
         text = chunk["text"]
+        is_table_row = chunk.get("chunk_type") == "table_row"
 
-        if dedupe:
+        if dedupe and not is_table_row:
+            previous = included.get(chunk_id - 1)
+            following = included.get(chunk_id + 1)
 
-            if chunk_id - 1 in included:
-                text = _strip_prefix_overlap(included[chunk_id - 1], text)
+            if previous is not None and previous.get("chunk_type") != "table_row":
+                text = _strip_prefix_overlap(previous["text"], text)
 
-            if chunk_id + 1 in included:
-                text = _strip_suffix_overlap(text, included[chunk_id + 1])
+            if following is not None and following.get("chunk_type") != "table_row":
+                text = _strip_suffix_overlap(text, following["text"])
 
             if not text.strip():
                 continue
 
-        part = (
-            f"[Page {chunk['page_number']} | Chunk {chunk_id}]\n{text}"
-        )
+        part = f"[Page {chunk['page_number']} | Chunk {chunk_id}]\n{text}"
 
         if max_chars and parts and used + len(part) > max_chars:
             break
 
-        included[chunk_id] = chunk["text"]
+        included[chunk_id] = chunk
         parts.append(part)
         used += len(part) + 2
 
@@ -225,6 +217,10 @@ def extract_direct_numeric_evidence(question, context, require_model=True):
         task_match.group(1).strip()
         if task_match else None
     )
+
+    if not task_phrase:
+        pair_match = re.search(r"\b[a-z]+-to-[a-z]+\b", question_lower)
+        task_phrase = pair_match.group(0) if pair_match else None
 
     # Step 3: Identify the requested model
 
@@ -336,6 +332,8 @@ def answer_question(
     retrieval_method="dense"
 ):
 
+    question = normalize_question_terms(question)
+    retrieval_query = expand_retrieval_query(question)
     # Step 1: Load document index
 
     index, all_chunks = load_document_index(document_id)
@@ -345,7 +343,7 @@ def answer_question(
     if retrieval_method == "dense":
 
         results = search_paper(
-            question,
+            retrieval_query,
             index,
             all_chunks,
             k=5
@@ -373,7 +371,7 @@ def answer_question(
         bm25 = build_bm25_retriever(all_chunks)
 
         results = hybrid_search(
-            question,
+            retrieval_query,
             index,
             all_chunks,
             bm25,

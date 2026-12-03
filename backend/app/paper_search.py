@@ -22,6 +22,7 @@ def tokenize(text):
     return re.findall(r"\b\w+\b", text.lower())
 
 
+
 def build_search_index(pdf_path, document_id):
 
     print("Extracting text from PDF...")
@@ -29,23 +30,41 @@ def build_search_index(pdf_path, document_id):
     pages = extract_text_from_pdf(str(pdf_path))
 
     all_chunks = []
+    table_chunks = []
 
     for page in pages:
 
+        # Normal text chunks
         chunks = chunk_text(page["text"])
 
         for chunk in chunks:
-
             all_chunks.append({
                 "document_id": document_id,
                 "page_number": page["page_number"],
                 "text": chunk
             })
 
-    if not all_chunks:
+        # Collect structured table rows separately
+        for table_row in page.get("table_rows", []):
+            table_chunks.append({
+                "document_id": document_id,
+                "page_number": page["page_number"],
+                "text": table_row,
+                "chunk_type": "table_row"
+            })
+
+    if not all_chunks and not table_chunks:
         raise ValueError(
             "No text chunks found in the PDF."
         )
+
+    print(f"Normal text chunks: {len(all_chunks)}")
+    print(f"Structured table rows: {len(table_chunks)}")
+
+    # Append table rows AFTER all normal text chunks
+    all_chunks.extend(table_chunks)
+
+    print(f"Total chunks: {len(all_chunks)}")
 
     print("Generating embeddings...")
 

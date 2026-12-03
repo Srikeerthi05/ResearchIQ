@@ -15,6 +15,33 @@ Everything here runs AFTER retrieval; dense / BM25 / hybrid search is untouched.
 
 import re
 
+
+# Normalize common machine-translation abbreviations before retrieval.
+_LANG = {
+    "en": "English", "de": "German", "fr": "French", "es": "Spanish",
+    "it": "Italian", "pt": "Portuguese", "ru": "Russian", "zh": "Chinese",
+    "ja": "Japanese", "ro": "Romanian", "cs": "Czech", "tr": "Turkish",
+}
+_LANG_PAIR = re.compile(r"\b([A-Za-z]{2})\s*(?:-|–|→|->|2)\s*([A-Za-z]{2})\b")
+_WMT_YEAR = re.compile(r"\bWMT\s*'?(\d{2})\b", re.IGNORECASE)
+
+
+def normalize_question_terms(question):
+    """Expand common WMT years and language pairs."""
+    def pair(match):
+        a, b = match.group(1).lower(), match.group(2).lower()
+        # Avoid changing ordinary lowercase words such as 'it-is'.
+        if a in _LANG and b in _LANG and a != b and (
+            match.group(1).isupper() and match.group(2).isupper()
+            or re.search(r"\b(?:WMT|translation|BLEU)\b|\bWMT\d", question, re.I)
+        ):
+            return f"{_LANG[a]}-to-{_LANG[b]}"
+        return match.group(0)
+
+    question = _LANG_PAIR.sub(pair, question)
+    return _WMT_YEAR.sub(lambda m: f"WMT 20{m.group(1)}", question)
+
+
 _NUMBER = r"\d+(?:\.\d+)?"
 
 _METRICS = (
@@ -22,6 +49,22 @@ _METRICS = (
     "rouge", "perplexity", "wer", "cer",
 )
 
+# Query expansion for retrieval
+_RETRIEVAL_SYNONYMS = [
+    (re.compile(r"\bparameters?\b", re.IGNORECASE), "params"),
+]
+
+
+def expand_retrieval_query(question):
+    """Add the paper's own shorthand for better retrieval."""
+    q_lower = question.lower()
+
+    extra = [
+        syn for pat, syn in _RETRIEVAL_SYNONYMS
+        if pat.search(question) and syn not in q_lower
+    ]
+
+    return f"{question} {' '.join(extra)}" if extra else question
 
 def detect_metric(question_lower):
     """First evaluation metric named in the question, else None."""
@@ -318,6 +361,45 @@ def duration_problems(question, answer, context):
     return []
 
 
+
+# Parameter counts: check scale only when the retrieved text supplies a
+# parameter-specific scale. Small models can legitimately have few parameters.
+_PARAM_COUNT_Q = re.compile(
+    r"\bhow\s+many\s+(?:trainable\s+)?parameters?\b"
+    r"|\bnumber\s+of\s+(?:trainable\s+)?parameters?\b"
+    r"|\bparameter\s+count\b", re.I,
+)
+_PARAM_SCALE = re.compile(
+    r"\b(?:params?|parameters?)\s*(?:\(|\[|:|=)?\s*"
+    r"(?:(?:in\s+)?(?:thousands?|millions?|billions?)\b|"
+    r"[×x]\s*10\s*(?:\^\s*)?(?:3|6|9|³|⁶|⁹)(?!\d))", re.I,
+)
+_SCALED_VALUE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:thousand|million|billion|[kmb])\b"
+    r"|\b\d+(?:\.\d+)?\s*[×x]\s*10\s*(?:\^\s*)?(?:3|6|9|³|⁶|⁹)(?!\d)", re.I,
+)
+
+
+
+def parameter_problems(question, answer, context):
+    """Reject unscaled counts when the context labels parameters in scaled units.
+
+    This is a conservative unit check, not proof of the correct table cell.
+    """
+    if not _PARAM_COUNT_Q.search(question) or not _PARAM_SCALE.search(context):
+        return []
+    clean = re.sub(r"\[[^\]]*\]", " ", answer)
+    if not _numbers_in(clean):
+        return []  # An honest refusal is permitted.
+    if _SCALED_VALUE.search(clean):
+        return []
+    if any(n >= 1000 for n in _numbers_in(clean)):
+        return []  # An explicitly expanded count may be valid; existing guard still runs.
+    # If the question explicitly requests scaled units, a bare number can be valid.
+    # Require the answer to state its unit anyway to make the result unambiguous.
+    return ["missing_parameter_scale"]
+
+
 # ----------------------------------------------------------------------
 # Questions about things the paper never mentions
 # ----------------------------------------------------------------------
@@ -373,14 +455,15 @@ def find_missing_entities(question, chunks):
 
 def not_in_document_answer(missing):
     quoted = ", ".join(f"'{t}'" for t in missing)
-    return f"I can't answer this from the paper: it never mentions {quoted}."
+    return (f"I can't answer this from the paper: it never mentions {quoted}. "
+            "If that is an abbreviation, try spelling it out.")
 
 
 # ----------------------------------------------------------------------
 # Guard for numeric questions with no direct evidence
 # ----------------------------------------------------------------------
 
-def _context_feedback(unsupported, duration):
+def _context_feedback(unsupported, duration, magnitude=False):
     parts = []
     if unsupported:
         nums = ", ".join(f"{n:g}" for n in unsupported)
@@ -394,6 +477,12 @@ def _context_feedback(unsupported, duration):
             "the question asks how long something took. State the duration "
             "as a number with a unit of time (days, hours, ...) exactly as "
             "it is written in the context, not a step count or other quantity."
+        )
+    if magnitude:
+        parts.append(
+            "the parameter column uses scaled units. State the count with its "
+            "unit from the correct model row, not the number of layers or heads. "
+            "If the row and column cannot be matched, say the count cannot be verified."
         )
     return "CORRECTION: " + " Also: ".join(parts) + "\n\n"
 
@@ -419,17 +508,19 @@ def guard_context_numbers(question, answer, context, generate_fn,
         unsupported = sorted(_numbers_in(answer) - allowed)
         duration = duration_problems(question, answer, context)
 
-        if not unsupported and not duration:
+        magnitude = parameter_problems(question, answer, context)
+
+        if not unsupported and not duration and not magnitude:
             return answer, {"status": "context_grounded",
                             "attempts": attempt, "rejected": rejected}
 
         rejected.append({"answer": answer, "unsupported": unsupported,
-                         "duration": duration})
+                         "duration": duration, "magnitude": magnitude})
 
         if attempt == max_attempts:
             break
 
-        correction = _context_feedback(unsupported, duration)
+        correction = _context_feedback(unsupported, duration, bool(magnitude))
 
         idx = base_prompt.rfind("ANSWER:")
         prompt = (
