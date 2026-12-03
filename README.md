@@ -1,197 +1,711 @@
-# ResearchIQ
 
-A local, research-paper question-answering assistant. Ask a question about a PDF and get a short answer with page citations, generated entirely on your own machine by a small open model (Qwen 2.5 1.5B via Ollama) running on CPU.
+# ResearchIQ — AI Research Paper Assistant
 
-ResearchIQ is built around one idea: **a small model is only trustworthy if the pipeline around it does the hard parts.** Retrieval is hybrid, numbers are extracted and validated by deterministic code, and the system declines questions the paper cannot answer instead of guessing.
+A local, privacy-focused AI research assistant that enables users to upload research papers, ask natural language questions, and receive evidence-grounded answers with page-level source references.
 
-> Evaluated on *Attention Is All You Need* (15 questions, manually reviewed): **13/15 correct**. The two failures are documented in [Known limitations](#known-limitations).
+ResearchIQ combines hybrid Retrieval-Augmented Generation (RAG), structured table extraction, deterministic numerical validation, and a lightweight local language model to improve question-answering reliability without relying on paid LLM APIs.
+
+Built and tested on an 8 GB RAM laptop using CPU-only inference.
+
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-000000?logo=next.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![Ollama](https://img.shields.io/badge/LLM-Ollama-black)
+![RAG](https://img.shields.io/badge/Architecture-Hybrid_RAG-blue)
+![Status](https://img.shields.io/badge/Status-Functional_v1-success)
+
+---
+
+## Overview
+
+Large language models can generate convincing answers that are not supported by the source document. This becomes particularly problematic when working with research papers containing numerical results, experimental comparisons, and technical terminology.
+
+ResearchIQ addresses this problem through:
+
+- Hybrid semantic and keyword retrieval.
+- Structured extraction of numerical tables.
+- Context-aware answer generation.
+- Deterministic numerical grounding and validation.
+- Relevance-based rejection of unrelated questions.
+- Transparent access to retrieved supporting evidence.
+
+The project is built around one principle:
+
+> A small language model becomes more useful when the surrounding retrieval and validation pipeline handles the difficult parts.
+
+---
+
+## Key Results
+
+| Evaluation | Result |
+|---|---:|
+| End-to-end smoke test across two research papers | 9/10 correct |
+| Transformer paper smoke test | 5/5 |
+| BERT paper smoke test | 4/5 |
+| Structured table retrieval success | 0/5 → 5/5 |
+| Targeted table question accuracy | 0/5 → 5/5 |
+| Prompt token reduction | 41.5% |
+| Original text chunks preserved during table indexing | 81/81 |
+| Off-topic rejection in final smoke tests | 2/2 |
+
+These results represent small, manually evaluated test sets and should not be interpreted as general accuracy guarantees.
 
 ---
 
 ## Features
 
-- **Hybrid retrieval**: dense search (FAISS) combined with keyword search (BM25) using reciprocal rank fusion, top 5 chunks per question.
-- **Page-cited answers**: responses cite `[Page N]` so every claim can be checked against the paper.
-- **Numeric grounding**: for metric questions ("What BLEU score did the Transformer (big) achieve on EN-DE?"), the system extracts candidate values from the text, resolves them deterministically, and validates the model's answer against the evidence.
-- **Safe failure modes**:
-  - declines when nothing in the paper is relevant to the question
-  - declines when the question names something the paper never mentions (for example "BERT")
-  - reports conflicting values instead of silently picking one
-  - replaces an answer containing numbers that appear nowhere in the retrieved text
-- **Fully local**: no API keys, no data leaves your machine.
-- **Measured, not guessed**: an evaluation harness records answers, retrieved chunks and context per question, so failures can be classified offline.
+### Interactive Research Workspace
+
+- PDF upload and document selection.
+- Natural language question-answering interface.
+- Integrated PDF viewer.
+- Page-level source references.
+- Expandable supporting evidence.
+- Loading indicators during answer generation.
+- Clear responses when relevant information cannot be found.
+
+### Hybrid Retrieval
+
+Combines two complementary retrieval methods:
+
+- Dense semantic retrieval using Sentence Transformers and FAISS.
+- Sparse keyword retrieval using BM25.
+- Reciprocal Rank Fusion (RRF) to combine retrieval rankings.
+- Top-5 context retrieval.
+- Relevance filtering using dense similarity scores.
+
+### Table-Aware Document Ingestion
+
+Research papers frequently contain important numerical information inside tables. Standard PDF text extraction can flatten rows and columns, making relationships between labels and values difficult to interpret.
+
+ResearchIQ extracts supported table structures using PyMuPDF and converts individual rows into searchable text representations.
+
+Additional processing includes:
+
+- Semantic enrichment of recognized technical abbreviations.
+- Explicit numerical units.
+- Independent indexing of structured table rows.
+- Preservation of original text chunks and chunk IDs.
+- Protection against inappropriate neighbor expansion between text and table chunks.
+
+### Numerical Grounding
+
+ResearchIQ applies deterministic validation to numerical questions.
+
+The pipeline attempts to:
+
+- Identify the requested metric.
+- Extract candidate numerical evidence.
+- Match values to the requested model, task, or dataset.
+- Detect conflicting reported values.
+- Reject numerical values absent from the retrieved context.
+- Retry or fall back when validation fails.
+
+These safeguards reduce unsupported numerical answers but do not guarantee that every value is associated with the correct label.
+
+### Local LLM Inference
+
+Answer generation uses Qwen 2.5 1.5B through Ollama.
+
+- CPU-only inference.
+- No paid LLM API required.
+- Temperature set to zero.
+- Explicit context-window configuration.
+- Controlled answer length.
+- Local processing of uploaded documents.
+
+Initial model and dependency downloads require an internet connection.
 
 ---
 
-## How it works
+## Application Preview
+
+<!-- Add actual ResearchIQ application screenshots here. -->
+
+The interface provides a document sidebar, research chat workspace, supporting evidence section, and integrated PDF viewer.
+
+---
+
+## System Architecture
 
 ```mermaid
-flowchart LR
-    A["Question"] --> B["Hybrid retrieval<br/>FAISS dense + BM25<br/>RRF fusion, top 5"]
-    B --> C{"Relevance gate<br/>dense top-1 similarity >= 0.25"}
-    C -- no --> X["Decline: nothing relevant<br/>in the document"]
-    C -- yes --> D["Context assembly<br/>no neighbor expansion;<br/>forward chunk for split tables"]
-    D --> M{"Question names a term<br/>absent from the paper?"}
-    M -- yes --> X2["Decline: paper never<br/>mentions this"]
-    M -- no --> E{"Direct numeric<br/>evidence found?"}
-    E -- yes --> F["Constrained prompt<br/>+ number validation"]
-    E -- no --> G["Compact prompt<br/>over retrieved chunks"]
-    F --> H["Answer with page citations"]
+flowchart TD
+    A["Next.js Research Workspace"] --> B["FastAPI Backend"]
+
+    B --> C["PDF Upload"]
+    C --> D["PyMuPDF Extraction"]
+
+    D --> E["Text Chunking"]
+    D --> F["Structured Table Extraction"]
+
+    F --> G["Semantic Row Enrichment"]
+
+    E --> H["Document Chunks"]
     G --> H
+
+    H --> I["Sentence Transformer Embeddings"]
+    I --> J["FAISS Vector Index"]
+    H --> K["Stored Chunk Metadata"]
+
+    B --> L["User Question"]
+    L --> M["Dense Retrieval"]
+    L --> N["BM25 Retrieval"]
+
+    J --> M
+    K --> N
+
+    M --> O["Reciprocal Rank Fusion"]
+    N --> O
+
+    O --> P{"Relevance Gate"}
+
+    P -- Irrelevant --> Q["Decline Question"]
+    P -- Relevant --> R["Context Assembly"]
+
+    R --> S["Entity and Numeric Evidence Checks"]
+
+    S --> T["Grounded Prompt"]
+    T --> U["Qwen 2.5 via Ollama"]
+    U --> V["Numerical Validation"]
+
+    V --> W["Answer and Source Metadata"]
+    Q --> A
+    W --> A
 ```
-
-### 1. Retrieval
-
-Each paper is split into chunks and indexed once (FAISS for dense vectors, BM25 for keywords). A question runs through both retrievers and the results are fused with reciprocal rank fusion (RRF). Hybrid mode has no similarity score of its own, so it is gated by the **dense top-1 similarity**: below 0.25, the question is treated as unrelated to the paper. This threshold is provisional and was tuned on the evaluation set.
-
-### 2. Context assembly
-
-Only the retrieved chunks are sent to the model (neighbor expansion `window=0`). One targeted exception: when a retrieved chunk is number-heavy and ends without sentence punctuation (typically a table split across a chunk boundary), the following chunk is added so a label and its value are not separated. Overlap between adjacent chunks is removed from the prompt text; the deterministic checks always see the full context.
-
-### 3. Numeric grounding
-
-For questions that name a metric (BLEU, F1, accuracy, ...) or ask for a quantity ("how many", "how long", ...):
-
-| Situation | Behavior |
-|---|---|
-| One distinct value in the strongest evidence tier | A short, constrained prompt is used; the answer is validated and retried once; a templated answer built from the evidence is the fallback |
-| Several distinct values | The conflicting values are reported with page numbers instead of letting the model choose |
-| No direct evidence | The normal prompt is used, then every number in the answer must appear in the retrieved context. "How long" answers must also include a number with a unit of time that appears in the text |
-
-The routing regex that decides whether a question is "numeric" is deliberately narrow. An earlier version treated the words "layers" and "heads" as quantity requests, which sent a conceptual question through the number guard and replaced a good answer with a fallback.
-
-### 4. Generation
-
-The prompt is a short instruction block (answer only from the context, cite pages, be concise, say so if the answer is missing) followed by the context and the question. Generation is capped at `NUM_PREDICT = 150` tokens.
 
 ---
 
-## Tech stack
+## How It Works
+
+### 1. Document Ingestion
+
+Uploaded research papers are processed using PyMuPDF.
+
+The ingestion pipeline extracts page-level text, creates overlapping text chunks, identifies supported tables, and converts valid table rows into independent searchable representations.
+
+Structured rows are appended after the original text chunks to preserve existing chunk IDs.
+
+### 2. Embeddings and Indexing
+
+Text and structured table chunks are converted into 384-dimensional embeddings using:
+
+`sentence-transformers/all-MiniLM-L6-v2`
+
+Embeddings are stored in a FAISS index, while chunk metadata preserves page numbers, document identifiers, and source text.
+
+### 3. Hybrid Retrieval
+
+When a user submits a question:
+
+1. The question is normalized.
+2. Dense semantic search retrieves relevant chunks.
+3. BM25 retrieves keyword-relevant chunks.
+4. Reciprocal Rank Fusion combines both rankings.
+5. The highest-ranked chunks are selected.
+
+A dense similarity relevance gate rejects questions with insufficient document relevance.
+
+The hybrid relevance threshold is currently 0.25. This is a provisional, experimentally selected threshold rather than a universal setting.
+
+### 4. Context Assembly
+
+The system constructs a compact context from retrieved chunks.
+
+To reduce inference overhead:
+
+- General neighbor expansion is disabled.
+- Adjacent text overlap is removed.
+- Forward expansion is selectively applied to potentially split numerical tables.
+- Structured table rows remain independent.
+
+### 5. Numerical Evidence and Validation
+
+Questions involving numerical values are routed through additional grounding checks.
+
+| Evidence condition | System behavior |
+|---|---|
+| A distinct, sufficiently strong numerical value is identified | Generate a constrained answer and validate it |
+| Multiple conflicting values are identified | Report the disagreement |
+| No direct numerical evidence is extracted | Generate from retrieved context and check numerical support |
+| Unsupported numbers are generated | Retry or return a conservative fallback |
+| Requested entity is absent from the document | Decline when detected |
+
+### 6. Answer Generation
+
+The retrieved context and research-focused instructions are passed to the local Qwen model through Ollama.
+
+The API returns the generated answer, retrieved source metadata, supporting context, and available validation information.
+
+Inline citations are requested from the model but are not consistently generated. The source panel provides access to retrieved pages for verification.
+
+---
+
+## Technology Stack
 
 | Component | Technology |
 |---|---|
-| API | FastAPI |
-| Dense retrieval | FAISS + a Hugging Face sentence-embedding model |
-| Keyword retrieval | BM25 |
-| Fusion | Reciprocal rank fusion |
-| LLM | Qwen 2.5 1.5B served by Ollama, CPU only |
-| Language | Python |
+| Backend | Python, FastAPI |
+| Frontend | Next.js, React, TypeScript |
+| Styling | Tailwind CSS |
+| PDF processing | PyMuPDF |
+| Embedding model | all-MiniLM-L6-v2 |
+| Vector search | FAISS |
+| Keyword search | BM25 |
+| Retrieval fusion | Reciprocal Rank Fusion |
+| Language model | Qwen 2.5 1.5B |
+| Local inference | Ollama |
+| HTTP client | HTTPX |
+| Version control | Git and GitHub |
 
 ---
 
-## Project structure
+## Project Structure
 
-```
+```text
 ResearchIQ/
 ├── backend/
 │   └── app/
-│       ├── rag.py                 # answer_question(): retrieval -> context -> prompt -> answer
-│       ├── paper_search.py        # index loading, dense search, BM25, hybrid search
-│       ├── numeric_grounding.py   # metric detection, evidence resolution, answer validation
-│       ├── llm.py                 # Ollama client, NUM_PREDICT
+│       ├── main.py
+│       ├── rag.py
+│       ├── paper_search.py
+│       ├── pdf_processor.py
+│       ├── chunker.py
+│       ├── vector_store.py
+│       ├── numeric_grounding.py
+│       ├── llm.py
 │       └── evaluation/
-│           ├── evaluation_dataset.json   # 15 questions
-│           └── results/                  # baseline and final result files
+│           ├── evaluation_dataset.json
+│           ├── table_regression_experiment.py
+│           ├── regression_baseline_v3.json
+│           └── regression_table_v3.json
+│
+├── frontend/
+│   ├── app/
+│   ├── components/
+│   ├── hooks/
+│   ├── lib/
+│   ├── public/
+│   └── package.json
+│
+├── diag_tables.py
+├── rebuild_table_index.py
+├── test_table_answers.py
+├── test_table_neighbours.py
+├── verify_baseline.py
+├── requirements.txt
 └── README.md
 ```
 
-TODO: add the remaining modules (API entry point, ingestion) and the evaluation script names.
-
 ---
 
-## Getting started
+## Getting Started
 
-**Prerequisites:** Python 3.10+, [Ollama](https://ollama.com), and enough RAM to run a 1.5B model.
+### Prerequisites
+
+- Python 3.10+
+- Node.js 20+
+- npm
+- Ollama
+- Git
+- Approximately 8 GB RAM or more
+
+### 1. Clone the Repository
 
 ```bash
-# 1. Clone and enter the project
-git clone https://github.com/Srikeerthi05/ResearchIQ.git   # TODO: confirm repo URL
+git clone https://github.com/Srikeerthi05/ResearchIQ.git
 cd ResearchIQ
-
-# 2. Create a virtual environment and install dependencies
-python -m venv .venv
-.venv\Scripts\activate          # Windows
-# source .venv/bin/activate     # macOS / Linux
-pip install -r requirements.txt
-
-# 3. Pull the model
-ollama pull qwen2.5:1.5b        # TODO: confirm the exact tag you use
-
-# 4. Start the API
-uvicorn backend.app.main:app --reload   # TODO: confirm the module path
 ```
 
-TODO: document how to upload or index a paper and the question endpoint, with an example request and response.
+### 2. Set Up the Python Environment
 
-The first request after starting Ollama is slow because the model has to load. Later requests reuse it.
+```bash
+python -m venv .venv
+```
+
+Windows PowerShell:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+macOS / Linux:
+
+```bash
+source .venv/bin/activate
+```
+
+Install backend dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+### 3. Set Up Ollama
+
+Install Ollama from:
+
+https://ollama.com/download
+
+Download the language model:
+
+```bash
+ollama pull qwen2.5:1.5b
+```
+
+Ensure the Ollama service is running.
+
+If it is not already running:
+
+```bash
+ollama serve
+```
+
+### 4. Start the Backend
+
+From the ResearchIQ root directory:
+
+```bash
+python -m uvicorn backend.app.main:app --reload --port 8001
+```
+
+Backend:
+
+http://localhost:8001
+
+Interactive API documentation:
+
+http://localhost:8001/docs
+
+### 5. Configure the Frontend
+
+Open a separate terminal:
+
+```bash
+cd frontend
+npm install
+```
+
+Create a file named `.env.local` inside the frontend directory:
+
+```env
+NEXT_PUBLIC_API_URL=http://localhost:8001
+NEXT_PUBLIC_USE_MOCK=false
+```
+
+Start the frontend:
+
+```bash
+npm run dev
+```
+
+Open:
+
+http://localhost:3000
+
+### 6. Start Researching
+
+1. Upload a research paper in PDF format.
+2. Wait for document processing and indexing.
+3. Select the uploaded document.
+4. Ask a question about the paper.
+5. Review the answer and supporting evidence.
+
+The first request may take longer because the embedding model and language model need to load.
 
 ---
 
-## Evaluation
+## Example Questions
 
-**Setup:** 15 questions on *Attention Is All You Need*, hybrid retrieval, `window=0`, Qwen 2.5 1.5B on CPU. Answers were reviewed manually against the paper. The harness saves, for every question, the generated answer, retrieved chunks, final context and a truncation flag, so each failure can be classified afterwards without rerunning the model:
+ResearchIQ was tested using:
 
-| Failure type | Question it answers |
+- Attention Is All You Need
+- BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding
+
+### Numerical Question
+
+**Question:** How many parameters does the Transformer big model have?
+
+**Answer:** The Transformer big model has 213 million parameters.
+
+### Architecture Question
+
+**Question:** How many attention heads does the Transformer big model have?
+
+**Answer:** The Transformer big model has 16 attention heads.
+
+### Experimental Result
+
+**Question:** What BLEU score did the Transformer big model achieve on English-to-German translation?
+
+**Answer:** The Transformer big model achieved a BLEU score of 28.4.
+
+### Cross-Document Question
+
+**Question:** How many parameters does BERT Large have?
+
+**Answer:** BERT Large has 340 million parameters.
+
+### Off-Topic Question
+
+**Question:** What is the capital of France?
+
+**Response:** I couldn't find relevant information in the document to answer this question.
+
+---
+
+## Evaluation and Experiments
+
+ResearchIQ was developed using iterative retrieval and answer-generation experiments rather than relying only on subjective demonstrations.
+
+### 1. Table-Aware Retrieval Experiment
+
+Five numerical questions were selected to evaluate structured table retrieval.
+
+| Question | Expected value | Before: correct row rank | After: correct row rank |
+|---|---:|---:|---:|
+| Transformer base parameters | 65 million | 9 | 1 |
+| Transformer big parameters | 213 million | 6 | 1 |
+| Big model feed-forward dimension | 4096 | 67 | 1 |
+| Big model attention heads | 16 | 57 | 1 |
+| Big model dropout rate | 0.3 | 37 | 3 |
+
+The correct structured row appeared within the top five results for all five questions after row enrichment and indexing changes.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Correct row in top 5 | 0/5 | 5/5 |
+| Correct row at rank 1 | 0/5 | 4/5 |
+| Mean correct-row rank | 35.2 | 1.4 |
+| Correct end-to-end answers | 0/5 | 5/5 |
+
+This experiment demonstrates the benefit of making table rows independently searchable and enriching their semantic representation.
+
+### 2. Regression Evaluation
+
+A 15-question evaluation dataset was used to compare the original text-only index with the table-aware index.
+
+Both configurations used the same current answer-generation pipeline.
+
+Manual grading:
+
+- Correct answer: 2 points
+- Partially correct answer: 1 point
+- Incorrect answer: 0 points
+
+| Metric | Text-only index | Table-aware index |
+|---|---:|---:|
+| Correct | 10 | 12 |
+| Partially correct | 4 | 2 |
+| Incorrect | 1 | 1 |
+| Manual quality score | 24/30 | 26/30 |
+
+These scores are provisional manual assessments.
+
+No previously correct answer became incorrect under this grading rubric. However, the improvements cannot be attributed exclusively to table ingestion because generation variability and retrieval changes may also contribute.
+
+### 3. Prompt Optimization
+
+The original pipeline expanded neighboring chunks, resulting in longer prompts and increased CPU inference overhead.
+
+Disabling general neighbor expansion reduced the total prompt tokens across a five-question benchmark:
+
+| Configuration | Prompt tokens |
+|---|---:|
+| Neighbor expansion enabled | 9,678 |
+| Neighbor expansion disabled | 5,661 |
+
+**Prompt token reduction: 41.5%.**
+
+Selective forward expansion was retained for potentially split numerical tables.
+
+### 4. End-to-End Smoke Testing
+
+The completed frontend and backend were tested together using two research papers.
+
+| Research paper | Questions | Correct | Pass rate |
+|---|---:|---:|---:|
+| Attention Is All You Need | 5 | 5 | 100% |
+| BERT | 5 | 4 | 80% |
+| Combined | 10 | 9 | 90% |
+
+The tests covered:
+
+- Conceptual understanding.
+- Numerical extraction.
+- Architecture details.
+- Experimental results.
+- Off-topic rejection.
+
+Both off-topic questions were correctly rejected.
+
+The failed BERT question asked the model to identify the two pre-training tasks. A more specific follow-up mentioning Masked Language Modeling and Next Sentence Prediction was answered correctly.
+
+The original question remains counted as a failure.
+
+### 5. Performance Measurements
+
+Development and testing were performed on:
+
+| Hardware | Specification |
 |---|---|
-| Retrieval | Is the needed fact in the retrieved context at all? |
-| Numerical grounding | Is it in the context, but the model attached it to the wrong label? |
-| Generation limit | Was the answer cut off by the token cap? |
+| Laptop | Dell Latitude 7490 |
+| Processor | Intel Core i5-8350U |
+| CPU cores / threads | 4 / 8 |
+| RAM | 8 GB |
+| Graphics | Intel UHD Graphics 620 |
+| Inference | CPU only |
 
-**Result: 13/15 correct (86.7%).**
+Local model configuration:
 
-### What changed and why
-
-| Change | Reason |
+| Setting | Value |
 |---|---|
-| Neighbor expansion `window=1` -> `window=0` | Smaller prompts: prompt tokens dropped 41.5% (9,678 -> 5,661) on a 5-question benchmark |
-| Forward chunk for split tables | A table row can be split across chunks; one value needed for a question was in the next chunk |
-| Compact prompt | A long rule list was replaced by short instructions and a conciseness rule |
-| `NUM_PREDICT` 100 -> 150 | 4 of 15 answers were cut off mid-sentence in the baseline run |
-| Narrower numeric routing | "layers" and "heads" triggered the number guard on a conceptual question |
+| Model | Qwen 2.5 1.5B |
+| Context window | 4096 tokens |
+| Maximum generated tokens | 150 |
+| Temperature | 0 |
+| Seed | 42 |
+| CPU threads | 6 |
 
-### Measurements and what they do and don't show
+The five-question table-aware answer test averaged approximately 21.1 seconds per question after excluding the first cold-start request.
 
-- **Prompt size:** the 41.5% reduction is the reliable number.
-- **Where time goes** (baseline run, 15 questions, warm model, the author's CPU): about 16 s prefill, about 9 s generation and about 3 s retrieval overhead per question, for a **27.5 s average**.
-- **Speed after the final changes was not measured**, because the final results file did not record timings. No speed improvement is claimed. The 15-20 s target is still open.
-- An earlier 5-question timing comparison (198 s -> 101.5 s) was probably flattered by prompt caching and is not used as evidence.
+A separate regression comparison recorded average response times of 33.83 seconds and 18 seconds. However, prompt-cache reuse affected the comparison, so these measurements are not presented as a controlled speed improvement.
 
 ---
 
-## Known limitations
+## Engineering Decisions
 
-| Question | Failure | Cause |
-|---|---|---|
-| Q13: regularization techniques | Lists "positional encodings" as a regularization technique | The paper's dropout sentence mentions positional encodings and the 1.5B model misreads it |
-| Q15: semi-supervised parsing F1 | Answers 91.3 instead of 92.7 | The correct value is in the retrieved context, but the flattened table row is attached to the wrong label |
-
-The numeric guard blocks numbers that are not in the retrieved text. It does **not** detect a real number that belongs to a different row, column or model, as Q15 shows. A small model also reads flattened PDF tables poorly.
+| Challenge | Engineering decision |
+|---|---|
+| Semantic search misses exact terminology | Combine dense retrieval with BM25 |
+| Different retrieval scoring scales | Use Reciprocal Rank Fusion |
+| Flattened PDF tables lose row relationships | Extract structured table rows |
+| Abbreviated headers reduce retrieval relevance | Add recognized semantic aliases |
+| Table ingestion changes original chunk positions | Append table rows after text chunks |
+| Long prompts slow CPU inference | Remove redundant overlap and general neighbor expansion |
+| Generated numerical hallucinations | Apply deterministic numerical validation |
+| Irrelevant questions | Use relevance and entity checks |
+| Truncated answers | Increase generation limit from 100 to 150 tokens |
+| Difficult-to-diagnose failures | Save retrieval context and evaluation results |
 
 ---
 
-## Lessons learned
+## Known Limitations
 
-- **Measure before changing anything.** Saving the retrieved context per question turned "the model is wrong" into three separate, checkable failure types.
-- **Fixing one bucket at a time works.** Truncation, a routing false positive and a table-boundary problem looked like one reliability issue but had unrelated causes and fixes.
-- **A cheap regex can do real damage.** A broad numeric-intent pattern replaced correct answers; a narrow one fixed it.
-- **Know what a guard cannot catch.** Validating that numbers exist in the text is not the same as validating that they belong to the right fact.
+ResearchIQ is a functional research prototype, not a fully verified scientific question-answering system.
+
+### Numerical Misattribution
+
+The numerical guard can detect values that are absent from retrieved context, but it cannot always detect a valid number associated with the wrong model, metric, or table row.
+
+For example, the Transformer semi-supervised constituency parsing question returned 91.3 instead of 92.7.
+
+The correct structured row ranked 16th in hybrid retrieval and was not included in the top-five retrieved chunks.
+
+### Question-Phrasing Sensitivity
+
+Retrieval and generation quality can vary depending on how a question is phrased.
+
+The BERT pre-training task question initially produced an incorrect answer, while a more specific follow-up was answered correctly.
+
+### Citation Reliability
+
+The model does not consistently generate inline page citations.
+
+The interface exposes retrieved source pages and supporting evidence, but the presence of a source page does not guarantee that every generated claim is supported by that page.
+
+### Table Extraction
+
+Structured table extraction works for supported layouts but may skip complex tables, merged cells, or ambiguous multi-line rows.
+
+Semantic header enrichment currently uses heuristics and does not cover every research domain.
+
+### Model Capacity
+
+A lightweight 1.5B language model has limited reasoning and instruction-following capabilities compared with larger models.
+
+### Evaluation Scope
+
+The current evaluation covers two research papers and relatively small question sets.
+
+Broader testing is required before making claims about general research-paper accuracy.
+
+Users should verify important scientific claims and numerical results against the original paper.
+
+---
+
+## Lessons Learned
+
+- Retrieval quality can be more important than model size for document question answering.
+- Relevant evidence and sufficient evidence are not necessarily the same.
+- Numerical validation does not automatically establish semantic correctness.
+- Structured data should preserve relationships between labels and values.
+- Small prompt changes can affect generation behavior.
+- Prompt caching can distort latency comparisons.
+- Evaluation should distinguish retrieval failures, grounding failures, and generation failures.
+- Preserving baseline behavior is important when introducing new retrieval features.
+- A working system with documented limitations is more valuable than an endlessly optimized prototype.
 
 ---
 
 ## Roadmap
 
-- Table-aware ingestion: rewrite table rows as one `label | setting | value` line each
-- Cache the BM25 index per document and drop the extra dense search in the hybrid gate
-- Record wall time and truncation in every evaluation run
-- Test top-k 4, and a larger model reserved for numeric or table questions
-- Evaluate on more papers than the one used so far
+### Completed
+
+- [x] PDF ingestion and text chunking
+- [x] Sentence Transformer embeddings
+- [x] FAISS vector indexing
+- [x] BM25 keyword retrieval
+- [x] Hybrid retrieval using RRF
+- [x] Local LLM integration
+- [x] Numerical grounding
+- [x] Off-topic rejection
+- [x] Structured table extraction
+- [x] Table-row semantic enrichment
+- [x] Interactive frontend
+- [x] PDF viewer and supporting evidence
+- [x] Regression evaluation
+- [x] Smoke testing across two research papers
+
+### Future Improvements
+
+- [ ] Reliable inline citation validation
+- [ ] Table-caption-aware retrieval
+- [ ] Broader research-paper evaluation
+- [ ] BM25 index caching
+- [ ] Optional reranking
+- [ ] Improved multi-document workflows
+- [ ] Controlled latency benchmarking
+- [ ] Containerized deployment
+- [ ] Larger optional language models
 
 ---
 
 ## Author
 
-Sri Keerthi ([@Srikeerthi05](https://github.com/Srikeerthi05))
+**Bavanila Sri Keerthi**
 
-## License
+B.Tech — Computer Science and Engineering (Data Science)
 
-TODO: choose a license.
+Interests: AI Engineering, Retrieval-Augmented Generation,
+Machine Learning, and Data Science.
+
+GitHub: [@Srikeerthi05](https://github.com/Srikeerthi05)
+
+---
+
+## Acknowledgements
+
+- PyMuPDF
+- Sentence Transformers
+- FAISS
+- Ollama
+- Qwen
+- FastAPI
+- Next.js
+- Attention Is All You Need
+- BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding
+
+---
+
+ResearchIQ demonstrates the development of an end-to-end local AI application, with an emphasis on retrieval quality, numerical grounding, experimental evaluation, and transparent system limitations.
