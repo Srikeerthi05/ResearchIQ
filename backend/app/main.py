@@ -8,6 +8,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from fastapi import Request
 
+from backend.app.llm import LLMBusy
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -235,7 +236,11 @@ def ask_question(request: Request, payload: QuestionRequest):
             status_code=404,
             detail="Document index not found."
         )
-
+    except LLMBusy:
+        raise HTTPException(
+            status_code=503,
+            detail="The demo is currently busy. Please try again shortly."
+    )
     except Exception as e:
 
         raise HTTPException(
