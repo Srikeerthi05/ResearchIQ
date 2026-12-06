@@ -33,3 +33,22 @@ answer_generation_log.txt
 evaluation_results.txt
 eval_results.json
 pending_hybrid_labels.json
+
+# Cloud migration backups
+data/demo/index_torch_backup/
+
+# Demo PDFs - pending redistribution review
+data/demo/uploads/
+
+# Hugging Face download cache
+backend/app/models/minilm/.cache/
+
+# Temporary index files
+*.index.tmp
+
+# Additional environment secrets
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example\
+.venv-cloud/
