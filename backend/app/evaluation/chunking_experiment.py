@@ -29,6 +29,7 @@ EVALUATION_DIR = (
 
 DATASET_PATH = EVALUATION_DIR / "evaluation_dataset.json"
 LABELS_PATH = EVALUATION_DIR / "relevance_labels.json"
+OUTPUT_PATH = EVALUATION_DIR / "dense_retrieval_results.json"
 
 
 # Chunking configurations
@@ -144,7 +145,6 @@ def evaluate_question(results, labels, config, question_number):
 
         label = labels[label_key]
 
-        # Support Boolean and y/n relevance labels
         if isinstance(label, bool):
 
             is_relevant = label
@@ -213,6 +213,7 @@ def run_experiment():
 
         question_precisions = []
         question_mrrs = []
+        question_results = []
 
         for question_number, test_case in enumerate(dataset, start=1):
 
@@ -234,6 +235,18 @@ def run_experiment():
 
             question_precisions.append(precision)
             question_mrrs.append(mrr)
+
+            # Store individual question results
+            question_results.append({
+                "question_number": question_number,
+                "question": question,
+                "retrieved_chunk_ids": [
+                    result["chunk_id"] for result in results
+                ],
+                "relevance": relevance,
+                "precision_at_5": precision,
+                "mrr_at_5": mrr
+            })
 
             print("\nQUESTION:", question)
             print("-" * 50)
@@ -268,11 +281,18 @@ def run_experiment():
             "configuration": config,
             "total_chunks": len(chunks),
             "precision_at_5": avg_precision,
-            "mrr_at_5": avg_mrr
+            "mrr_at_5": avg_mrr,
+            "question_results": question_results
         })
 
-    print("\n\n")
-    print("=" * 75)
+    # Save dense retrieval results
+    with open(OUTPUT_PATH, "w", encoding="utf-8") as file:
+        json.dump(overall_results, file, indent=4)
+
+    print("\nDense retrieval results saved to:", OUTPUT_PATH)
+
+    # Final experiment results
+    print("\n" + "=" * 75)
     print("FINAL CHUNKING EXPERIMENT RESULTS")
     print("=" * 75)
 

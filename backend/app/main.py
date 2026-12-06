@@ -1,7 +1,12 @@
-
+import os
 from typing import Literal
 from pathlib import Path
 from uuid import uuid4
+
+from threading import Lock
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from fastapi import Request
 
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,7 +29,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:3000",
-        "http://127.0.0.1:3000"
+        "http://127.0.0.1:3000",
+        "https://research-iq-rho.vercel.app"
     ],
     allow_credentials=False,
     allow_methods=["*"],
@@ -35,10 +41,36 @@ app.add_middleware(
 # Project paths
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-UPLOAD_DIR = PROJECT_ROOT / "data" / "uploads"
+DEMO_MODE = os.getenv("RESEARCHIQ_DEMO_MODE", "false").lower() == "true"
+
+DATA_ROOT = PROJECT_ROOT / "data"
+
+if DEMO_MODE:
+    DATA_ROOT = DATA_ROOT / "demo"
+
+UPLOAD_DIR = DATA_ROOT / "uploads"
 
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
+DEMO_DOCUMENTS = {
+    "attn_tables_v3": "Attention Is All You Need",
+    "b232242abe6a4d69bfa808fb284b04c1": "BERT"
+}
 
+# Global demo request limit
+limiter = Limiter(
+    key_func=lambda request: "researchiq-demo",
+    enabled=DEMO_MODE
+)
+
+app.state.limiter = limiter
+
+app.add_exception_handler(
+    RateLimitExceeded,
+    _rate_limit_exceeded_handler
+)
+
+# Allow only one active inference request
+inference_lock = Lock()
 
 # Request structure for asking questions
 class QuestionRequest(BaseModel):
@@ -73,7 +105,11 @@ def home():
 # Upload research paper
 @app.post("/upload")
 async def upload_pdf(file: UploadFile = File(...)):
-
+    if DEMO_MODE:
+        raise HTTPException(
+            status_code=403,
+            detail="Public demo uses preloaded research papers."
+        )
     # Validate file extension
     if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(
@@ -153,19 +189,37 @@ async def upload_pdf(file: UploadFile = File(...)):
 
 # Ask questions about a selected paper
 @app.post("/ask")
-def ask_question(request: QuestionRequest):
+@limiter.limit("5/minute")
+def ask_question(request: Request, payload: QuestionRequest):
+
+    if DEMO_MODE and payload.document_id not in DEMO_DOCUMENTS:
+        raise HTTPException(
+            status_code=404,
+            detail="Document not available in public demo."
+        )
+
+    acquired = False
+
+    if DEMO_MODE:
+        acquired = inference_lock.acquire(blocking=False)
+
+        if not acquired:
+            raise HTTPException(
+                status_code=503,
+                detail="ResearchIQ is busy. Please try again shortly."
+            )
 
     try:
 
         result = answer_question(
-            request.question,
-            request.document_id,
-            retrieval_method=request.retrieval_method
+            payload.question,
+            payload.document_id,
+            retrieval_method=payload.retrieval_method
         )
 
         return {
-            "document_id": request.document_id,
-            "question": request.question,
+            "document_id": payload.document_id,
+            "question": payload.question,
             "answer": result["answer"],
             "sources": result["sources"],
             "retrieval_method": result["retrieval_method"],
@@ -179,12 +233,38 @@ def ask_question(request: QuestionRequest):
 
         raise HTTPException(
             status_code=404,
-            detail="Document index not found. Please upload the PDF first."
+            detail="Document index not found."
         )
 
     except Exception as e:
 
         raise HTTPException(
             status_code=500,
-            detail=f"ResearchIQ processing failed: {str(e)}"
+            detail=(
+               "ResearchIQ processing failed."
+                if DEMO_MODE
+                else str(e)
+            )
         )
+
+    finally:
+
+        if acquired:
+            inference_lock.release()
+            
+@app.get("/demo/documents")
+def get_demo_documents():
+
+    if not DEMO_MODE:
+        raise HTTPException(
+            status_code=404,
+            detail="Demo mode is disabled."
+        )
+
+    return [
+        {
+            "document_id": document_id,
+            "filename": title + ".pdf"
+        }
+        for document_id, title in DEMO_DOCUMENTS.items()
+    ]

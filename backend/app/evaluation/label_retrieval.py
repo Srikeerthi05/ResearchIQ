@@ -33,9 +33,7 @@ TOP_K = 5
 
 def load_questions():
     with open(DATASET_PATH, "r", encoding="utf-8") as file:
-        dataset = json.load(file)
-
-    return dataset
+        return json.load(file)
 
 
 def build_chunks(chunk_size, overlap):
@@ -95,6 +93,91 @@ def save_labels(labels):
         json.dump(labels, file, indent=4, ensure_ascii=False)
 
 
+def get_batch_labels(number_of_chunks):
+    while True:
+        choice = input(
+            f"\nEnter {number_of_chunks} labels in order "
+            "(y = relevant, n = not relevant, s = skip): "
+        ).strip().lower()
+
+        # Support both: y,n,n,y,y and ynnyy
+        cleaned_choice = choice.replace(",", " ")
+        choices = cleaned_choice.split()
+
+        if len(choices) == 1 and len(choices[0]) == number_of_chunks:
+            choices = list(choices[0])
+
+        if len(choices) != number_of_chunks:
+            print(
+                f"Please enter exactly {number_of_chunks} labels."
+            )
+            continue
+
+        if any(label not in ["y", "n", "s"] for label in choices):
+            print("Only y, n, and s are allowed.")
+            continue
+
+        return choices
+
+
+def label_question(results, config_name, question_number, labels):
+    print("\n" + "-" * 70)
+
+    pending_results = []
+
+    for result in results:
+        chunk_id = result["chunk_id"]
+
+        label_key = (
+            f"{config_name}|{question_number}|{chunk_id}"
+        )
+
+        print(f"\nChunk ID: {chunk_id}")
+        print(f"Page: {result['page_number']}")
+        print(f"Similarity: {result['similarity']:.4f}")
+        print(f"Text:\n{result['text']}")
+
+        if label_key in labels:
+            status = (
+                "RELEVANT"
+                if labels[label_key]
+                else "NOT RELEVANT"
+            )
+
+            print(f"\nExisting label: {status}")
+        else:
+            pending_results.append((result, label_key))
+
+    if not pending_results:
+        print("\nAll chunks already have labels. Skipping input.")
+        return
+
+    print("\n" + "-" * 70)
+    print("BATCH LABELING")
+    print("-" * 70)
+
+    print("\nEnter labels ONLY for the chunks listed below, in order:")
+
+    for position, (result, _) in enumerate(pending_results, start=1):
+        print(
+            f"{position}. Chunk ID {result['chunk_id']} "
+            f"(Page {result['page_number']})"
+        )
+
+    choices = get_batch_labels(len(pending_results))
+
+    for (result, label_key), choice in zip(pending_results, choices):
+        if choice == "y":
+            labels[label_key] = True
+        elif choice == "n":
+            labels[label_key] = False
+        # "s" means skip without saving a label.
+
+    save_labels(labels)
+
+    print("\nBatch labels saved successfully!")
+
+
 def main():
     if not PDF_PATH.exists():
         raise FileNotFoundError(f"PDF not found: {PDF_PATH}")
@@ -124,46 +207,16 @@ def main():
                 question, chunks, embeddings, index
             )
 
-            print("\n" + "-" * 70)
+            print("\n" + "=" * 70)
             print(f"QUESTION {question_number}: {question}")
-            print("-" * 70)
+            print("=" * 70)
 
-            for result in results:
-                chunk_id = result["chunk_id"]
-                label_key = (
-                    f"{config_name}|{question_number}|{chunk_id}"
-                )
-
-                print(f"\nChunk ID: {chunk_id}")
-                print(f"Page: {result['page_number']}")
-                print(f"Similarity: {result['similarity']:.4f}")
-                print(f"Text:\n{result['text']}")
-
-                if label_key in labels:
-                    print(
-                        f"Existing label: "
-                        f"{'RELEVANT' if labels[label_key] else 'NOT RELEVANT'}"
-                    )
-                    continue
-
-                while True:
-                    choice = input(
-                        "\nIs this chunk relevant? "
-                        "(y = yes, n = no, s = skip): "
-                    ).strip().lower()
-
-                    if choice == "y":
-                        labels[label_key] = True
-                        break
-                    elif choice == "n":
-                        labels[label_key] = False
-                        break
-                    elif choice == "s":
-                        break
-                    else:
-                        print("Please enter y, n, or s.")
-
-                save_labels(labels)
+            label_question(
+                results,
+                config_name,
+                question_number,
+                labels
+            )
 
         print(f"\nCompleted configuration: {config_name}")
 

@@ -1,4 +1,4 @@
-
+import os
 import json
 from pathlib import Path
 
@@ -7,12 +7,25 @@ import faiss
 
 # Project storage directory
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-INDEX_ROOT = PROJECT_ROOT / "data" / "index"
+DEMO_MODE = os.getenv("RESEARCHIQ_DEMO_MODE", "false").lower() == "true"
+
+DATA_ROOT = PROJECT_ROOT / "data"
+
+if DEMO_MODE:
+    DATA_ROOT = DATA_ROOT / "demo"
+
+INDEX_ROOT = DATA_ROOT / "index"
 
 
 def get_document_index_dir(document_id: str) -> Path:
 
-    return INDEX_ROOT / document_id
+    index_root = INDEX_ROOT.resolve()
+    index_dir = (index_root / document_id).resolve()
+
+    if index_dir.parent != index_root:
+        raise ValueError("Invalid document ID.")
+
+    return index_dir
 
 
 def save_vector_store(document_id, index, chunks):

@@ -1,6 +1,6 @@
 
-from pathlib import Path
 import json
+from pathlib import Path
 
 from backend.app.rag import answer_question
 
@@ -17,12 +17,13 @@ EVALUATION_DIR = (
 
 DATASET_PATH = EVALUATION_DIR / "evaluation_dataset.json"
 
-OUTPUT_PATH = (
-    EVALUATION_DIR
-    / "answer_generation_results.json"
-)
+OUTPUT_PATH = EVALUATION_DIR / "answer_generation_results_hybrid_150_v2.json"
 
-DOCUMENT_ID = "38eef68c88ea4b2d881d3b3969f27aa4"
+# The document ID stored in the evaluation dataset
+DATASET_DOCUMENT_ID = "38eef68c88ea4b2d881d3b3969f27aa4"
+
+# The current indexed Transformer paper
+DOCUMENT_ID = "717f39e24a74403c804d47d69af28a37"
 
 
 def run_experiment():
@@ -39,7 +40,7 @@ def run_experiment():
 
     dataset = [
         item for item in dataset
-        if item["document_id"] == DOCUMENT_ID
+        if item["document_id"] == DATASET_DOCUMENT_ID
     ]
 
     if not dataset:
@@ -57,40 +58,52 @@ def run_experiment():
         print("\n" + "=" * 65)
         print(f"QUESTION {question_number}")
         print("=" * 65)
-
         print("\nQuestion:", question)
 
         try:
 
             result = answer_question(
                 question,
-                DOCUMENT_ID
+                DOCUMENT_ID,
+                retrieval_method="hybrid"
             )
 
             answer = result["answer"]
 
+            # Save the answer to memory BEFORE printing sources
+            record = {
+                "question_number": question_number,
+                "question": question,
+                "answer": answer,
+                "sources": result.get("sources", []),
+                "context": result.get("context", ""),
+                "retrieved_chunks": result.get("retrieved_chunks", []),
+                "status": "success"
+            }
+
+            experiment_results.append(record)
+
+            # Print answer
             print("\nGenerated Answer:")
             print("-" * 50)
             print(answer)
 
+            # Print retrieved sources safely
             print("\nRetrieved Sources:")
             print("-" * 50)
 
-            for source in result["sources"]:
-                print(
-                    f"Page: {source['page']} | "
-                    f"Similarity: {source['similarity']}"
+            for source in result.get("sources", []):
+
+                score = source.get(
+                    "similarity",
+                    source.get("rrf_score", "N/A")
                 )
 
-            experiment_results.append({
-                "question_number": question_number,
-                "question": question,
-                "answer": answer,
-                "sources": result["sources"],
-                "context": result["context"],
-                "retrieved_chunks": result["retrieved_chunks"],
-                "status": "success"
-            })
+                print(
+                    f"Page: {source.get('page', '?')} | "
+                    f"Chunk: {source.get('chunk_id', '?')} | "
+                    f"Score: {score}"
+                )
 
         except Exception as error:
 
@@ -107,16 +120,17 @@ def run_experiment():
                 "error": str(error)
             })
 
-    # Step 3: Save experiment results
-    with open(OUTPUT_PATH, "w", encoding="utf-8") as file:
+        # Save results after EVERY question
+        # So a later failure won't lose earlier answers
+        with open(OUTPUT_PATH, "w", encoding="utf-8") as file:
+            json.dump(
+                experiment_results,
+                file,
+                indent=4,
+                ensure_ascii=False
+            )
 
-        json.dump(
-            experiment_results,
-            file,
-            indent=4,
-            ensure_ascii=False
-        )
-
+    # Step 3: Experiment summary
     successful = sum(
         1 for item in experiment_results
         if item["status"] == "success"
