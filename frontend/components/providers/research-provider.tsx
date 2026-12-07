@@ -6,12 +6,13 @@ import {
   useContext,
   useMemo,
   useReducer,
+  useEffect,
   useRef,
   type ReactNode,
 } from 'react'
 import { toast } from 'sonner'
 import { getResearchService } from '@/lib/api'
-import { DEFAULT_USE_MOCK, MAX_UPLOAD_BYTES } from '@/lib/config'
+import { API_URL, DEFAULT_USE_MOCK, MAX_UPLOAD_BYTES } from '@/lib/config'
 import { MOCK_DEMO_BACKEND_ID, MOCK_DEMO_DOCUMENT } from '@/lib/mock/mock-data'
 import { buildDemoAnswer } from '@/lib/mock/mock-service'
 import type {
@@ -279,6 +280,43 @@ export function ResearchProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, undefined, createInitialState)
   const stateRef = useRef(state)
   stateRef.current = state
+  useEffect(() => {
+  if (state.useMock) return
+
+  let cancelled = false
+
+  fetch(`${API_URL}/demo/documents`)
+    .then(res => {
+      if (!res.ok) throw new Error('Could not load papers')
+      return res.json()
+    })
+    .then((papers: { document_id: string; filename: string }[]) => {
+      if (cancelled) return
+
+      for (const paper of papers) {
+        if (stateRef.current.documents.some(
+          doc => doc.backendId === paper.document_id
+        )) continue
+
+        dispatch({
+          type: 'add-document',
+          document: {
+            id: paper.document_id,
+            backendId: paper.document_id,
+            name: paper.filename,
+            sizeBytes: 0,
+            status: 'ready',
+            progress: 100,
+            uploadedAt: Date.now(),
+            origin: 'live',
+          },
+        })
+      }
+    })
+    .catch(() => toast.error('Could not load preloaded papers'))
+
+  return () => { cancelled = true }
+}, [state.useMock])
   const pendingRequests = useRef(new Map<string, AbortController>())
 
   const origin: DataOrigin = state.useMock ? 'mock' : 'live'
