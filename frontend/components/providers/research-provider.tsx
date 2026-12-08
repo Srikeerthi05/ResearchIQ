@@ -44,7 +44,7 @@ interface State {
 
 type Action =
   | { type: 'set-mock'; useMock: boolean }
-  | { type: 'add-document'; document: ResearchDocument }
+  | { type: 'add-document'; document: ResearchDocument; autoSelect?: boolean }
   | { type: 'update-document'; id: string; patch: Partial<ResearchDocument> }
   | { type: 'remove-document'; id: string }
   | { type: 'select-document'; id: string }
@@ -145,9 +145,18 @@ function reducer(state: State, action: Action): State {
       return {
         ...state,
         documents: [action.document, ...state.documents],
-        activeDocumentId: action.document.id,
-        activeConversationId: null,
-        viewer: { ...state.viewer, page: 1 },
+        activeDocumentId:
+          action.autoSelect === false
+            ? state.activeDocumentId
+            : action.document.id,
+        activeConversationId:
+          action.autoSelect === false
+            ? state.activeConversationId
+            : null,
+        viewer:
+          action.autoSelect === false
+            ? state.viewer
+            : { ...state.viewer, page: 1 },
       }
     case 'update-document':
       return {
@@ -308,6 +317,7 @@ export function ResearchProvider({ children }: { children: ReactNode }) {
 
         dispatch({
           type: 'add-document',
+          autoSelect: false,
           document: {
             id: paper.document_id,
             backendId: paper.document_id,
@@ -365,6 +375,7 @@ export function ResearchProvider({ children }: { children: ReactNode }) {
       const id = uid()
       dispatch({
         type: 'add-document',
+        autoSelect: false,
         document: {
           id,
           name: file.name,
