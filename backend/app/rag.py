@@ -454,15 +454,15 @@ def answer_question(
         )
 
     # Step 3: Expand retrieved chunks
-results = prioritize_acronym_definitions(
-    question,
-    results,
-    all_chunks
-)
-    context_chunks = expand_with_neighbors(
+    results = prioritize_acronym_definitions(
+        question,
         results,
-        all_chunks,
-        window=0
+        all_chunks
+    )
+    context_chunks = expand_with_neighbors(
+    results,
+    all_chunks,
+    window=0
     )
     if FORWARD_EXPAND_TABLES:
             context_chunks = add_forward_neighbors_for_split_tables(
