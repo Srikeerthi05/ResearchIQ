@@ -13,7 +13,7 @@ const sourceSerif = Source_Serif_4({
 })
 
 export const metadata: Metadata = {
-  title: 'ResearchIQ — AI Research Paper Assistant',
+  title: 'ResearchIQ - AI Research Paper Assistant',
   description:
     'Upload research papers, ask questions, and get document-grounded answers with page-level citations.',
   generator: 'v0.app',

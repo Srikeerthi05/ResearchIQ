@@ -22,7 +22,7 @@ const SUGGESTIONS = [
   { label: 'Summarize this research paper.', icon: ScrollTextIcon },
   { label: 'How does the proposed model work?', icon: FlaskConicalIcon },
   { label: 'What are the main results reported in this paper?', icon: LightbulbIcon },
-  { label: 'What does the conclusion of this paper say?', icon: ScaleIcon },
+  { label: 'What are the key contributions of this paper?', icon: ScaleIcon }
 ]
 
 export function WelcomeScreen() {
