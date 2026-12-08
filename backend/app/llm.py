@@ -143,7 +143,8 @@ def _openai_compat(name, prompt, max_tokens=150):
 
     if cfg["seed"]:
         body["seed"] = 42
-
+    if name == "groq" and "gpt-oss" in cfg["model"]:
+        body["reasoning_effort"] = "low"
     response = httpx.post(
         f"{cfg['base'].rstrip('/')}/chat/completions",
         headers={
@@ -226,7 +227,7 @@ def generate_answer(prompt):
 
             print(
                 f"Provider {name} failed: "
-                f"{type(e).__name__}",
+                f"{type(e).__name__}: {e}",
                 flush=True
             )
 
