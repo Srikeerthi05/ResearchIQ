@@ -290,10 +290,18 @@ export function ResearchProvider({ children }: { children: ReactNode }) {
       if (!res.ok) throw new Error('Could not load papers')
       return res.json()
     })
-    .then((papers: { document_id: string; filename: string }[]) => {
+    .then(async (papers: { document_id: string; filename: string }[]) => {
       if (cancelled) return
 
       for (const paper of papers) {
+        const fileUrl = `/papers/${paper.document_id}.pdf`
+        let sizeBytes = 0
+        try {
+          const head = await fetch(fileUrl, { method: 'HEAD' })
+          sizeBytes = Number(head.headers.get('content-length')) || 0
+        } catch {}
+        if (cancelled) return
+
         if (stateRef.current.documents.some(
           doc => doc.backendId === paper.document_id
         )) continue
@@ -304,7 +312,8 @@ export function ResearchProvider({ children }: { children: ReactNode }) {
             id: paper.document_id,
             backendId: paper.document_id,
             name: paper.filename,
-            sizeBytes: 0,
+            sizeBytes,
+            fileUrl,
             status: 'ready',
             progress: 100,
             uploadedAt: Date.now(),

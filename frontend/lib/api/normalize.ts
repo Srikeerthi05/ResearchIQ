@@ -119,7 +119,8 @@ const NOT_FOUND_PATTERNS = [
 
 export function looksLikeNotFound(answer: string): boolean {
   if (!answer.trim()) return true
-  return NOT_FOUND_PATTERNS.some((pattern) => pattern.test(answer))
+  const firstSentence = answer.trim().split(/(?<=[.!?])\s+/)[0]
+  return NOT_FOUND_PATTERNS.some((pattern) => pattern.test(firstSentence))
 }
 
 export function normaliseAskResponse(payload: unknown): AnswerResult {

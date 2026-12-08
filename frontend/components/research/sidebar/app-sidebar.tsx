@@ -8,6 +8,7 @@ import { DocumentList } from '@/components/research/sidebar/document-list'
 import { SettingsButton, ThemeToggle } from '@/components/research/sidebar/settings-menu'
 import { UploadDropzone, useFilePicker } from '@/components/research/sidebar/upload-dropzone'
 import { Button } from '@/components/ui/button'
+import { DEMO_MODE } from '@/lib/config'
 import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
@@ -30,9 +31,11 @@ export function AppSidebar({ collapsed = false, onToggleCollapsed, onNavigate }:
         <RailButton label="Expand sidebar" onClick={onToggleCollapsed}>
           <PanelLeftOpenIcon />
         </RailButton>
+        {!DEMO_MODE && (
         <RailButton label="Upload document" onClick={openFilePicker}>
           <FilePlus2Icon />
         </RailButton>
+        )}
         <RailButton label="New chat" onClick={startNewChat} disabled={!activeDocument}>
           <MessageSquarePlusIcon />
         </RailButton>
@@ -61,10 +64,12 @@ export function AppSidebar({ collapsed = false, onToggleCollapsed, onNavigate }:
       </div>
 
       <div className="flex shrink-0 flex-col gap-2 px-3 pb-3">
+        {!DEMO_MODE && (
         <Button onClick={openFilePicker} className="w-full justify-start">
           <FilePlus2Icon data-icon="inline-start" />
           New document
         </Button>
+        )}
         <Button
           variant="outline"
           onClick={() => {
@@ -80,7 +85,7 @@ export function AppSidebar({ collapsed = false, onToggleCollapsed, onNavigate }:
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-4 scrollbar-thin">
-        <UploadDropzone />
+        {!DEMO_MODE && <UploadDropzone />}
         <DocumentList onSelect={onNavigate} />
         <ChatHistory onSelect={onNavigate} />
       </div>

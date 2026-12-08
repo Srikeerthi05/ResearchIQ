@@ -14,4 +14,7 @@ export const DEFAULT_USE_MOCK = process.env.NEXT_PUBLIC_USE_MOCK !== 'false'
 
 export const RETRIEVAL_METHOD = 'hybrid'
 
+/** "true" hides upload controls (public demo serves only preloaded papers). */
+export const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === 'true'
+
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024

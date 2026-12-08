@@ -20,9 +20,9 @@ import { Spinner } from '@/components/ui/spinner'
 
 const SUGGESTIONS = [
   { label: 'Summarize this research paper.', icon: ScrollTextIcon },
-  { label: 'What methodology does this paper use?', icon: FlaskConicalIcon },
-  { label: 'What are the key findings?', icon: LightbulbIcon },
-  { label: 'What are the limitations of this study?', icon: ScaleIcon },
+  { label: 'How does the proposed model work?', icon: FlaskConicalIcon },
+  { label: 'What are the main results reported in this paper?', icon: LightbulbIcon },
+  { label: 'What does the conclusion of this paper say?', icon: ScaleIcon },
 ]
 
 export function WelcomeScreen() {
