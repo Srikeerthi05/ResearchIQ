@@ -324,51 +324,78 @@ def extract_direct_numeric_evidence(question, context, require_model=True):
                     })
 
     return evidence
-def prioritize_acronym_definitions(question, results, all_chunks):
-    match = re.search(
-        r"\bwhat\s+does\s+([\w-]+)\s+stand\s+for\b"
-        r"|\bfull\s+form\s+of\s+([\w-]+)",
-        question,
-        re.IGNORECASE
-    )
+def normalize_user_query(question):
+    question = re.sub(r"\s+", " ", question).strip()
+    question = re.sub(r"\bfull\s*form\b", "full form", question, flags=re.I)
+    for pattern in (
+        r"(?:what\s+is\s+)?(?:the\s+)?full form of\s+([\w-]+)",
+        r"([\w-]+)\s+full form",
+        r"what does\s+([\w-]+)\s+stand for(?:\s+according to the abstract)?",
+        r"expand\s+(?:the\s+acronym\s+)?([\w-]+)",
+    ):
+        match = re.fullmatch(pattern, question.rstrip("?.! "), re.I)
+        if match:
+            return f"What does {match.group(1).upper()} stand for?"
+    return question
 
+
+def is_author_query(question):
+    return bool(re.fullmatch(
+        r"(?:who (?:are|were) (?:the )?(?:co-)?authors(?: of .+)?"
+        r"|who (?:wrote|authored) .+"
+        r"|(?:list|name|identify) (?:the )?(?:co-)?authors(?: of .+)?"
+        r"|(?:the )?(?:co-)?authors(?: of .+)?)",
+        question.rstrip("?.! "), re.I
+    ))
+
+
+def targeted_chunk_ids(question, all_chunks):
+    """Select explicit definition evidence or paper front matter."""
+    if is_author_query(question):
+        return [i for i, c in enumerate(all_chunks)
+                if c.get("page_number") == 1
+                and c.get("chunk_type") != "table_row"][:3]
+
+    match = re.fullmatch(r"What does ([\w-]+) stand for\?", question, re.I)
     if not match:
-        return results
-
-    acronym = next(g for g in match.groups() if g)
-    term = re.escape(acronym)
-
-    pattern = re.compile(
+        return []
+    term = re.escape(match.group(1))
+    explicit = re.compile(
         rf"\b{term}\b\s*,?\s*(?:which\s+)?"
-        rf"(?:stands?\s+for|short\s+for|is\s+an\s+acronym\s+for)"
-        rf"|"
-        rf"\b{term}\s*\([^)]{{5,150}}\)",
-        re.IGNORECASE
+        rf"(?:stands?\s+for|short\s+for|is\s+an\s+acronym\s+for)", re.I
     )
-
-    for idx, chunk in enumerate(all_chunks):
+    # Also recognize long-form (ACRONYM) and ACRONYM (long-form)
+    # only when the initials match (allowing common connecting words).
+    parens = re.compile(rf"\b{term}\s*\(([^()]{{3,150}})\)|"
+                        rf"\((?:{term})\)", re.I)
+    target = re.sub(r"[^A-Za-z0-9]", "", match.group(1)).upper()
+    hits = []
+    for i, chunk in enumerate(all_chunks):
+        if chunk.get("chunk_type") == "table_row":
+            continue
         text = re.sub(r"\s+", " ", chunk["text"])
+        if explicit.search(text):
+            hits.append((0, i))
+            continue
+        for m in parens.finditer(text):
+            words = re.findall(r"[A-Za-z0-9]+", m.group(1) or text[max(0, m.start()-150):m.start()])
+            for seq in (words, [w for w in words if w.lower() not in {"of", "the", "and", "for", "in", "a", "to"}]):
+                if len(seq) >= len(target) and "".join(w[0] for w in seq[-len(target):]).upper() == target:
+                    hits.append((1, i))
+                    break
+            else:
+                continue
+            break
+    return [i for _, i in sorted(hits)][:2]
 
-        if pattern.search(text):
-            return [
-                r for r in results
-                if r["chunk_id"] == idx
-            ] + [
-                r for r in results
-                if r["chunk_id"] != idx
-            ] if any(
-                r["chunk_id"] == idx for r in results
-            ) else [
-                {
-                    **chunk,
-                    "chunk_id": idx,
-                    "similarity": 0.0,
-                    "rrf_score": 0.0
-                },
-                *results[:4]
-            ]
 
-    return results
+def prioritize_targeted_chunks(results, all_chunks, ids):
+    existing = {r["chunk_id"]: r for r in results}
+    selected = [existing.get(i, {**all_chunks[i], "chunk_id": i,
+                                "similarity": 0.0, "rrf_score": 0.0,
+                                "selection_reason": "targeted_evidence"}) for i in ids]
+    return (selected + [r for r in results if r["chunk_id"] not in ids])[:5]
+
 
 def answer_question(
     question,
@@ -376,11 +403,15 @@ def answer_question(
     retrieval_method="dense"
 ):
 
+    question = normalize_user_query(question)
     question = normalize_question_terms(question)
+    question = normalize_user_query(question)
     retrieval_query = expand_retrieval_query(question)
     # Step 1: Load document index
 
     index, all_chunks = load_document_index(document_id)
+
+    targeted_ids = targeted_chunk_ids(question, all_chunks)
 
     # Step 2: Retrieve relevant chunks
 
@@ -394,8 +425,8 @@ def answer_question(
         )
 
         if (
-            not results
-            or results[0]["similarity"] < 0.30
+            not targeted_ids and (not results
+            or results[0]["similarity"] < 0.30)
         ):
             return {
                 "answer": (
@@ -430,9 +461,9 @@ def answer_question(
         )
 
         if (
-            not results
+            not targeted_ids and (not results
             or not gate
-            or gate[0]["similarity"] < HYBRID_FLOOR
+            or gate[0]["similarity"] < HYBRID_FLOOR)
         ):
             return {
                 "answer": (
@@ -454,20 +485,11 @@ def answer_question(
         )
 
     # Step 3: Expand retrieved chunks
-    results = prioritize_acronym_definitions(
-        question,
-        results,
-        all_chunks
-    )
-    context_chunks = expand_with_neighbors(
-    results,
-    all_chunks,
-    window=0
-    )
+    results = prioritize_targeted_chunks(results, all_chunks, targeted_ids)
+    context_chunks = expand_with_neighbors(results, all_chunks, window=0)
     if FORWARD_EXPAND_TABLES:
-            context_chunks = add_forward_neighbors_for_split_tables(
-            context_chunks,
-            all_chunks
+        context_chunks = add_forward_neighbors_for_split_tables(
+            context_chunks, all_chunks
         )
     # Step 4: Debug retrieval and context ordering
 
@@ -614,6 +636,8 @@ ANSWER:
             evidence_text if numeric_evidence else None,
             is_numeric_question(question)
         )
+    if is_author_query(question):
+        prompt += "\nIdentify only the authors of the selected paper from its title/byline. Do not list authors of cited works. If the byline is missing, say so."
     # Step 8: Generate answer. Numeric questions are grounded in the
     # resolved evidence and validated after generation.
 
