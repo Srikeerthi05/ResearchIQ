@@ -349,8 +349,61 @@ def is_author_query(question):
     ))
 
 
+def overview_intent(question):
+    """Recognize document-wide requests, not questions about specific topics."""
+    q = re.sub(r"\s+", " ", question.lower()).strip(" ?.!")
+    doc = r"(?:(?:this|the|current|selected)\s+)?(?:research paper|paper|article|document|study|research|work)"
+    patterns = (
+        rf"what (?:does|do) {doc} (?:talk about|discuss|cover|explain|present)",
+        rf"what is {doc} (?:all )?about",
+        rf"(?:please )?(?:summarize|summarise|explain|describe) {doc}(?: briefly| in brief)?",
+        rf"(?:give me |provide |write )?(?:a |an |the )?(?:brief |short )?(?:summary|overview)(?: of {doc})?",
+        rf"what (?:is|are) the (?:main idea|main topic|purpose|objective|aim|main objectives)(?: of {doc})?",
+        rf"(?:tell me about|help me understand) {doc}",
+    )
+    return any(re.fullmatch(pattern, q) for pattern in patterns)
+
+
+def overview_chunk_ids(all_chunks):
+    """Prefer abstract, early introduction and an explicit conclusion heading."""
+    text_ids = [i for i, c in enumerate(all_chunks)
+                if c.get("chunk_type") != "table_row" and c.get("text", "").strip()]
+    if not text_ids:
+        return []
+    def heading_ids(name):
+        pattern = re.compile(rf"(?:^|\n)\s*(?:\d+(?:\.\d+)*\.?\s+)?{name}\b", re.I)
+        return [i for i in text_ids if pattern.search(all_chunks[i]["text"])]
+    chosen = []
+    def add(i):
+        if i not in chosen:
+            chosen.append(i)
+    def add_section(i):
+        add(i)
+        pos = text_ids.index(i)
+        if pos + 1 < len(text_ids):
+            add(text_ids[pos + 1])
+    abstract = heading_ids("abstract")
+    intro = heading_ids("introduction")
+    conclusion = heading_ids(r"conclusions?(?: and future work)?")
+    if abstract:
+        add_section(abstract[0])
+    else:
+        for i in text_ids[:2]:
+            add(i)
+    if intro:
+        add_section(intro[0])
+    else:
+        for i in text_ids[:3]:
+            add(i)
+    if conclusion:
+        add(conclusion[-1])
+    return chosen[:5]
+
+
 def targeted_chunk_ids(question, all_chunks):
     """Select explicit definition evidence or paper front matter."""
+    if overview_intent(question):
+        return overview_chunk_ids(all_chunks)
     if is_author_query(question):
         return [i for i, c in enumerate(all_chunks)
                 if c.get("page_number") == 1
@@ -404,6 +457,7 @@ def answer_question(
 ):
 
     question = normalize_user_query(question)
+    original_question = question
     question = normalize_question_terms(question)
     question = normalize_user_query(question)
     retrieval_query = expand_retrieval_query(question)
@@ -411,7 +465,10 @@ def answer_question(
 
     index, all_chunks = load_document_index(document_id)
 
-    targeted_ids = targeted_chunk_ids(question, all_chunks)
+    targeted_ids = targeted_chunk_ids(
+        original_question if overview_intent(original_question) else question,
+        all_chunks
+    )
 
     # Step 2: Retrieve relevant chunks
 
