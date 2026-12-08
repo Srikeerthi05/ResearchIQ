@@ -1,3 +1,4 @@
+ 
 import re
 
 from backend.app.paper_search import (
@@ -352,14 +353,21 @@ def is_author_query(question):
 def overview_intent(question):
     """Recognize document-wide requests, not questions about specific topics."""
     q = re.sub(r"\s+", " ", question.lower()).strip(" ?.!")
+    q = re.sub(r"\bwhats\b", "what is", q)
+    q = re.sub(r"\babt\b", "about", q)
     doc = r"(?:(?:this|the|current|selected)\s+)?(?:research paper|paper|article|document|study|research|work)"
     patterns = (
         rf"what (?:does|do) {doc} (?:talk about|discuss|cover|explain|present)",
         rf"what is {doc} (?:all )?about",
-        rf"(?:please )?(?:summarize|summarise|explain|describe) {doc}(?: briefly| in brief)?",
+        rf"(?:please )?(?:summarize|summarise|explain|describe) {doc}(?: briefly| in brief| in (?:simple|easy|plain) (?:words|language|terms))?",
         rf"(?:give me |provide |write )?(?:a |an |the )?(?:brief |short )?(?:summary|overview)(?: of {doc})?",
         rf"what (?:is|are) the (?:main idea|main topic|purpose|objective|aim|main objectives)(?: of {doc})?",
         rf"(?:tell me about|help me understand) {doc}",
+        rf"what (?:problem|issue|challenge) does {doc} (?:solve|address|tackle)",
+        rf"why was {doc} (?:written|conducted|done)",
+        rf"what is new in {doc}",
+        r"(?:explain|describe)(?: it)? in (?:simple|easy|plain) (?:words|terms|language)",
+        r"tell me the main concept",
     )
     return any(re.fullmatch(pattern, q) for pattern in patterns)
 
@@ -395,7 +403,10 @@ def overview_chunk_ids(all_chunks):
     else:
         for i in text_ids[:3]:
             add(i)
-    if conclusion:
+    # Keep opening evidence even when headings were flattened during extraction.
+    for i in text_ids[:3]:
+        add(i)
+    if conclusion and len(chosen) < 5:
         add(conclusion[-1])
     return chosen[:5]
 
@@ -542,7 +553,10 @@ def answer_question(
         )
 
     # Step 3: Expand retrieved chunks
-    results = prioritize_targeted_chunks(results, all_chunks, targeted_ids)
+    if overview_intent(original_question) and targeted_ids:
+        results = prioritize_targeted_chunks([], all_chunks, targeted_ids)
+    else:
+        results = prioritize_targeted_chunks(results, all_chunks, targeted_ids)
     context_chunks = expand_with_neighbors(results, all_chunks, window=0)
     if FORWARD_EXPAND_TABLES:
         context_chunks = add_forward_neighbors_for_split_tables(
@@ -695,6 +709,10 @@ ANSWER:
         )
     if is_author_query(question):
         prompt += "\nIdentify only the authors of the selected paper from its title/byline. Do not list authors of cited works. If the byline is missing, say so."
+    if overview_intent(original_question):
+        prompt += ("\nExplain or synthesize the paper using its abstract and introductory "
+                   "evidence. An explanation need not appear verbatim in the text. "
+                   "Use simple language when requested, cite pages, and do not invent facts.")
     # Step 8: Generate answer. Numeric questions are grounded in the
     # resolved evidence and validated after generation.
 
