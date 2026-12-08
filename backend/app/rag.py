@@ -324,7 +324,51 @@ def extract_direct_numeric_evidence(question, context, require_model=True):
                     })
 
     return evidence
+def prioritize_acronym_definitions(question, results, all_chunks):
+    match = re.search(
+        r"\bwhat\s+does\s+([\w-]+)\s+stand\s+for\b"
+        r"|\bfull\s+form\s+of\s+([\w-]+)",
+        question,
+        re.IGNORECASE
+    )
 
+    if not match:
+        return results
+
+    acronym = next(g for g in match.groups() if g)
+    term = re.escape(acronym)
+
+    pattern = re.compile(
+        rf"\b{term}\b\s*,?\s*(?:which\s+)?"
+        rf"(?:stands?\s+for|short\s+for|is\s+an\s+acronym\s+for)"
+        rf"|"
+        rf"\b{term}\s*\([^)]{{5,150}}\)",
+        re.IGNORECASE
+    )
+
+    for idx, chunk in enumerate(all_chunks):
+        text = re.sub(r"\s+", " ", chunk["text"])
+
+        if pattern.search(text):
+            return [
+                r for r in results
+                if r["chunk_id"] == idx
+            ] + [
+                r for r in results
+                if r["chunk_id"] != idx
+            ] if any(
+                r["chunk_id"] == idx for r in results
+            ) else [
+                {
+                    **chunk,
+                    "chunk_id": idx,
+                    "similarity": 0.0,
+                    "rrf_score": 0.0
+                },
+                *results[:4]
+            ]
+
+    return results
 
 def answer_question(
     question,
@@ -410,7 +454,11 @@ def answer_question(
         )
 
     # Step 3: Expand retrieved chunks
-
+results = prioritize_acronym_definitions(
+    question,
+    results,
+    all_chunks
+)
     context_chunks = expand_with_neighbors(
         results,
         all_chunks,
@@ -463,10 +511,11 @@ def answer_question(
 
     # Step 6: Extract direct numerical evidence
 
-    numeric_evidence = extract_direct_numeric_evidence(
-        question,
-        context
-    )
+    numeric_evidence = (
+        extract_direct_numeric_evidence(question, context)
+        if is_numeric_question(question)
+        else []
+)
 
     print("\nNUMERICAL EVIDENCE:")
     print(numeric_evidence)
